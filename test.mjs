@@ -383,3 +383,116 @@ test('网页抓取先剥离脚本样式等噪声，正文预算留给内容', as
     assert.ok(!r.content.includes('xxxx'))
   })
 })
+
+test('缓存开关关闭后同一查询仍会重新请求来源', async () => {
+  const {tool}=await FreeSearchPlugin({}, {enabled:['npm'],mode:'npm',cache:false,extraTools:true})
+  let calls=0
+  await withFetch(async()=>{calls++;return json(npmData)},async()=>{
+    await tool.web_search.execute({query:'cache disabled setting'},context())
+    await tool.web_search.execute({query:'cache disabled setting'},context())
+    assert.equal(calls,2)
+  })
+})
+
+test('回退类别被排除时停止换引擎并保留原错误', async () => {
+  const {tool}=await FreeSearchPlugin({}, {enabled:['bing','npm'],mode:'bing',fallback:['npm'],fallbackOn:['quota','auth','bot-wall'],extraTools:true})
+  let calls=0
+  await withFetch(async url=>{calls++;return String(url).includes('bing.com')?new Response('temporary failure',{status:503}):json(npmData)},async()=>{
+    await assert.rejects(tool.web_search.execute({query:'fallback class setting'},context()),/Search stopped after bing failed \[transient\]: HTTP 503/)
+    assert.equal(calls,2)
+  })
+})
+
+test('Multi 并发上限限制同时启动的来源数量', async () => {
+  const {tool}=await FreeSearchPlugin({}, {enabled:['npm','github','pypi'],mode:'multi',enPool:['npm','github','pypi'],multiMaxEngines:1,multiMinSources:1,extraTools:true})
+  let calls=0
+  await withFetch(async url=>{
+    calls++
+    if(String(url).includes('npmjs.org'))return json(npmData)
+    if(String(url).includes('github.com'))return json({items:[{html_url:'https://github.com/example/limited',full_name:'example/limited',description:'repo'}]})
+    return json({info:{name:'pypi-item',version:'1.0',summary:'package',package_url:'https://pypi.org/project/pypi-item/'}})
+  },async()=>{
+    const r=JSON.parse(await tool.multi_search.execute({query:'multi limit setting'},context()))
+    assert.equal(calls,1)
+    assert.deepEqual(r.engines,['npm'])
+  })
+})
+
+test('Multi 目标成功源数不足时用池外来源补跑，并限制合并结果数', async () => {
+  const {tool}=await FreeSearchPlugin({}, {enabled:['npm','github'],mode:'multi',enPool:['npm'],multiMaxEngines:1,multiMinSources:2,multiMaxResults:1,extraTools:true})
+  await withFetch(async url=>String(url).includes('npmjs.org')
+    ? json({objects:[{package:{name:'react',version:'1',links:{npm:'https://www.npmjs.com/package/react'}}}]})
+    : json({items:[{html_url:'https://github.com/example/topup',full_name:'example/topup',description:'repo'}]}),async()=>{
+      const r=JSON.parse(await tool.multi_search.execute({query:'multi topup setting'},context()))
+      assert.deepEqual(r.engines.sort(),['github','npm'])
+      assert.equal(r.results.length,1)
+    })
+})
+
+test('Bing 市场设置写入 mkt 与 Accept-Language', async () => {
+  const {tool}=await FreeSearchPlugin({}, {enabled:['bing'],mode:'bing',bingMarket:'en-US',extraTools:true})
+  let requested='',language=''
+  await withFetch(async (url,init)=>{requested=String(url);language=init.headers['Accept-Language'];return new Response('<li class="b_algo"><h2><a href="https://example.com/market">Market result</a></h2><p>snippet</p></li>')},async()=>{
+    const r=JSON.parse(await tool.web_search.execute({query:'market setting'},context()))
+    assert.equal(new URL(requested).searchParams.get('mkt'),'en-US')
+    assert.equal(language,'en-US')
+    assert.equal(r.results[0].url,'https://example.com/market')
+  })
+})
+
+test('智谱搜索档位与搜狗数量档写入请求体', async () => {
+  const hooks=await FreeSearchPlugin({}, {enabled:[],zhipuSearchEngine:'search_pro_sogou'})
+  let body
+  await withFetch(async (_url,init)=>{body=JSON.parse(init.body);return json({search_result:[{link:'https://example.com/zhipu-mode',title:'Zhipu mode',content:'snippet'}]})},async()=>{
+    const pages=await hooks.search.zhipu.execute({query:'zhipu engine setting',count:6,key:'stored-key'},context())
+    assert.equal(body.search_engine,'search_pro_sogou')
+    assert.equal(body.count,10)
+    assert.equal(pages[0].url,'https://example.com/zhipu-mode')
+  })
+})
+
+test('秘塔搜索范围映射到对应结果数组', async () => {
+  const hooks=await FreeSearchPlugin({}, {enabled:[],metasoScope:'scholar'})
+  let body
+  await withFetch(async (_url,init)=>{body=JSON.parse(init.body);return json({scholars:[{link:'https://example.com/metaso-scholar',title:'Scholar',snippet:'paper'}]})},async()=>{
+    const pages=await hooks.search.metaso.execute({query:'metaso scope setting',count:1,key:'stored-key'},context())
+    assert.equal(body.scope,'scholar')
+    assert.equal(pages[0].url,'https://example.com/metaso-scholar')
+  })
+})
+
+test('腾讯元宝模式与限定站点写入请求体', async () => {
+  const hooks=await FreeSearchPlugin({}, {enabled:[],yuanbaoMode:1,yuanbaoSite:'qq.com'})
+  let body
+  await withFetch(async (_url,init)=>{body=JSON.parse(init.body);return json({Response:{Pages:[JSON.stringify({url:'https://example.com/yuanbao-mode',title:'Yuanbao mode',passage:'snippet'})]}})},async()=>{
+    const pages=await hooks.search.yuanbao.execute({query:'yuanbao setting',count:1,key:'stored-key'},context())
+    assert.equal(body.Mode,1)
+    assert.equal(body.Site,'qq.com')
+    assert.equal(pages[0].url,'https://example.com/yuanbao-mode')
+  })
+})
+
+test('DeepSeek 搜索端点规范化、摘要上限与总预算生效', async () => {
+  const hooks=await FreeSearchPlugin({}, {enabled:[],deepseekSnippetMax:4,deepseekSnippetBudget:8})
+  let requested=''
+  await withFetch(async (url)=>{requested=String(url);return json({results:[
+    {url:'https://example.com/ds-a',title:'A',snippet:'abcdefghij'},
+    {url:'https://example.com/ds-b',title:'B',snippet:'klmnopqrst'},
+  ]})},async()=>{
+    const pages=await hooks.search['deepseek-tools'].execute({query:'deepseek endpoint setting',count:2,key:'stored-key',url:'https://gateway.example.com/v1'},context())
+    assert.equal(requested,'https://gateway.example.com/v1/tools/search')
+    assert.deepEqual(pages.map(x=>x.text),['abcd','klmn'])
+  })
+  await withFetch(async()=>{throw Error('network must not be called')},async()=>{
+    await assert.rejects(hooks.search['deepseek-tools'].execute({query:'deepseek bad endpoint',count:1,key:'stored-key',url:'ftp://gateway.example.com'},context()),/http\(s\)/)
+    await assert.rejects(hooks.search['deepseek-tools'].execute({query:'deepseek bad credentials',count:1,key:'stored-key',url:'https://user:secret@gateway.example.com'},context()),/credential-free/)
+  })
+})
+
+test('扩展工具可单独关闭，未勾选的工具不会注册', async () => {
+  const {tool}=await FreeSearchPlugin({}, {extraTools:true,disabledTools:['weather','video_search','unknown-tool']})
+  assert.equal(tool.weather,undefined)
+  assert.equal(tool.video_search,undefined)
+  assert.ok(tool.web_search)
+  assert.equal(Object.keys(tool).length,9)
+})

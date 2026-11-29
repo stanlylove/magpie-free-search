@@ -1,27 +1,194 @@
 <!doctype html>
 <html lang="zh">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Free Search 设置</title><link rel="stylesheet" href="style.css"></head>
-<body><main>
-<div class="eyebrow">MAGPIE PLUGIN · FREE SEARCH</div><h1>免费搜索 · 设置</h1>
-<p>为 Magpie 提供 38 个独立搜索 API：20 个可免密钥来源和 18 个需密钥来源，另有 1 个自动聚合搜索源；直接接入系统联网搜索，无需配置 MCP。11 个研究、视频、天气等扩展工具可按需开启。此版本受 dsh-free-search 启发，并非原版全部功能。</p>
-<p class="disclaimer"><strong>免责声明：</strong>本插件是参考 guotree/magpie-websearch 接入方式制作的非官方第三方移植／适配版，不是其官方发布或直接 Fork；两家上游项目均不为本版本背书。</p>
-<h2>搜索 API · 插件设置</h2><p>先在「设置 → 模型 → 联网搜索 → 搜索 API」添加「免费多引擎搜索」或任一独立来源；添加并排序后由 Magpie 直接调用。各来源的可选 Key 请填在 Magpie 的搜索 API 项目里，不要填进本页。新增的 18 个来源必须配置密钥、默认关闭，也不会进入聚合池或回退链；需单独添加对应 API。以下启用引擎、回退和语言池设置只控制聚合源；直接添加的独立来源由 Magpie 自己的启停和优先级控制。本插件不注册独立侧栏页面，只在「设置 → 插件」中显示此设置面板；保存后请在插件列表中关闭再开启插件。</p><div id="status" role="status" aria-live="polite"></div>
-<section>
-<label>默认模式<select id="mode"><option value="auto">Auto 智能回退</option><option value="multi">Multi 并发搜索</option><option value="bing">Bing</option><option value="ddg">DuckDuckGo</option><option value="searxng">SearXNG</option></select></label>
-<label>安全搜索<select id="safeSearch"><option value="moderate">适中</option><option value="strict">严格</option><option value="off">关闭</option></select></label>
-<label>缓存时间（分钟）<input id="cacheMinutes" type="number" min="0" max="60"></label>
-<label>每次结果数<input id="maxResults" type="number" min="1" max="20"></label>
-<label class="wide">SearXNG 实例地址<input id="searxngUrl" placeholder="https://your-searxng.example"></label>
-</section>
-<h2>聚合源启用的引擎</h2><div id="engines" class="checks"></div><h2>搜索行为</h2>
-<section>
-<label>中文并发池（逗号分隔）<input id="zhPool"></label><label>英文并发池（逗号分隔）<input id="enPool"></label>
-<label class="wide">回退优先级（逗号分隔）<input id="fallback"></label>
-<label>DeepSeek 最低质量分（0–3，0 不过滤）<input id="deepseekMinScore" type="number" min="0" max="3" step="0.1"></label>
-<label class="wide">屏蔽域名（逗号分隔）<input id="blockedDomains" placeholder="example.com, spam.test"></label>
-</section>
-<h2>需密钥的独立搜索 API（默认关闭）</h2><p>以下来源不参与上方聚合设置，必须在 Magpie 搜索 API 中单独添加，并在该 API 的密钥字段填入自己的密钥。它们可能按次计费或只提供有限免费额度，费用与额度以供应商页面为准；不填密钥时调用会直接报错且不会发起网络请求。</p><div id="keyed" class="keyed"></div>
-<h2>11 个可选扩展工具（默认关闭）</h2><p>原生联网搜索无需这些工具。需要网页正文抓取、带来源研究、视频、天气、引擎诊断或缓存检索时，可单独开启；开启后由 Magpie 的插件工具服务提供，并可在资源库中按 Agent 分配，不会替代上方的原生搜索 API。</p><section><label class="wide toggle-row"><input id="extraTools" type="checkbox">启用 11 个扩展工具；默认关闭，保存后重新开启插件才会更新工具列表</label></section>
-<div class="actions"><button id="save" type="button">保存设置</button><button id="reset" type="button">恢复默认值</button></div>
-<p class="foot">搜索结果是不可信外部数据。网页抓取拒绝本地与私有地址。页面本身无法联网；搜索请求经 Magpie 原生搜索流程在插件宿主执行。</p>
-</main><script src="_magpie/bridge.js"></script><script src="app.js" defer></script></body></html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Free Search 设置</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <div class="eyebrow">MAGPIE PLUGIN · FREE SEARCH</div>
+  <h1>免费搜索 · 设置</h1>
+  <p>为 Magpie 提供 38 个独立搜索 API：20 个可免密钥来源和 18 个需密钥来源，另有 1 个自动聚合搜索源。设置分为搜索路由、结果与缓存、Multi 并发、回退策略、引擎专属参数和扩展工具。</p>
+  <p class="disclaimer"><strong>免责声明：</strong>本插件是参考 guotree/magpie-websearch 接入方式制作的非官方第三方移植／适配版，不是其官方发布或直接 Fork；两家上游项目均不为本版本背书。</p>
+
+  <h2>搜索 API · 插件设置</h2>
+  <p>先在「设置 → 模型 → 联网搜索 → 搜索 API」添加「免费多引擎搜索」或任一独立来源；添加并排序后由 Magpie 直接调用。各来源的可选 Key 请填在 Magpie 的搜索 API 项目里，不要填进本页。新增的 18 个来源必须配置密钥、默认关闭，也不会进入聚合池或回退链。本插件不注册独立侧栏页面，只在「设置 → 插件」中显示此设置面板；保存后请在插件列表中关闭再开启插件。</p>
+  <div id="status" role="status" aria-live="polite"></div>
+
+  <h2>搜索路由</h2>
+  <section>
+    <label>默认模式
+      <select id="mode">
+        <option value="auto">Auto 智能回退</option>
+        <option value="multi">Multi 并发搜索</option>
+        <option value="bing">Bing</option>
+        <option value="ddg">DuckDuckGo</option>
+        <option value="searxng">SearXNG</option>
+      </select>
+      <small class="hint">Auto 按查询语言选择首选引擎；Multi 使用下方中英文并发池。</small>
+    </label>
+    <label>安全搜索
+      <select id="safeSearch">
+        <option value="moderate">适中</option>
+        <option value="strict">严格</option>
+        <option value="off">关闭</option>
+      </select>
+      <small class="hint">作用于 Bing、DuckDuckGo HTML / Lite。</small>
+    </label>
+    <label>回退优先级（逗号分隔）
+      <input id="fallback" placeholder="bing, ddg, anysearch">
+      <small class="hint">首选引擎失败后按此顺序尝试；留空则只使用默认回退链。</small>
+    </label>
+    <label>中文并发池（逗号分隔）
+      <input id="zhPool" placeholder="bing, ddg, wikipedia">
+      <small class="hint">Multi 模式处理中文查询时使用这些来源。</small>
+    </label>
+    <label>英文并发池（逗号分隔）
+      <input id="enPool" placeholder="bing, ddg, ddg-lite">
+      <small class="hint">Multi 模式处理英文查询时使用这些来源。</small>
+    </label>
+    <label>Bing 市场（可选）
+      <input id="bingMarket" placeholder="留空自动，例如 zh-CN / en-US">
+      <small class="hint">写入 Bing 的 mkt 与 Accept-Language；留空跟随查询语言。</small>
+    </label>
+    <label class="wide toggle-row">
+      <input id="keylessFirst" type="checkbox">
+      <span><strong>优先使用免密钥档</strong><small class="hint">对 AnySearch、Tavily、Firecrawl、You.com、Exa、Parallel、Keenable 生效：先试匿名接口，失败后再用 Magpie 中配置的密钥。</small></span>
+    </label>
+  </section>
+
+  <h2>聚合源启用的引擎</h2>
+  <p>这里只控制免密钥聚合源。需密钥来源不会出现在此列表；请在 Magpie 搜索 API 中单独添加。</p>
+  <div id="engines" class="checks"></div>
+
+  <h2>结果与缓存</h2>
+  <section>
+    <label>每次结果数
+      <input id="maxResults" type="number" min="1" max="20">
+      <small class="hint">单个搜索 API 最多返回的结果数，范围 1–20。</small>
+    </label>
+    <label>缓存时长（分钟）
+      <input id="cacheMinutes" type="number" min="0" max="60">
+      <small class="hint">0 表示关闭缓存；缓存只存在当前插件进程内。</small>
+    </label>
+    <label class="toggle-row">
+      <input id="cache" type="checkbox">
+      <span><strong>启用结果缓存</strong><small class="hint">关闭后忽略缓存时长，每次搜索都请求来源。</small></span>
+    </label>
+    <label>DeepSeek 最低质量分（0–3）
+      <input id="deepseekMinScore" type="number" min="0" max="3" step="0.1">
+      <small class="hint">0 不过滤；官方 rerank_score 1.5 以上通常视为高质量。</small>
+    </label>
+    <label class="wide">屏蔽域名（逗号分隔）
+      <input id="blockedDomains" placeholder="example.com, spam.test">
+      <small class="hint">匹配主域名及其子域；结果在合并前过滤。</small>
+    </label>
+  </section>
+
+  <h2>Multi 并发</h2>
+  <section>
+    <label>并发引擎上限
+      <input id="multiMaxEngines" type="number" min="0" max="20">
+      <small class="hint">0 = 不限制，跑完整个语言池；这是上限，不会为了凑数调用额外引擎。</small>
+    </label>
+    <label>目标成功源数
+      <input id="multiMinSources" type="number" min="1" max="10">
+      <small class="hint">尽量让至少几个来源成功；不足时用池外来源补跑，达不到仍返回已有结果。</small>
+    </label>
+    <label>Multi 结果上限
+      <input id="multiMaxResults" type="number" min="1" max="100">
+      <small class="hint">合并去重后的最大结果数，范围 1–100；单次调用仍可请求更少。</small>
+    </label>
+  </section>
+
+  <h2>回退策略</h2>
+  <section>
+    <div class="wide">
+      <strong>允许触发回退的失败类别</strong>
+      <p class="hint">勾选后，遇到该类失败会继续尝试下一个来源；取消勾选会让搜索停止并显示当前来源的错误。缺密钥、来源禁用和不支持时间过滤不在此列表内。</p>
+      <div id="fallbackOn" class="checks compact"></div>
+    </div>
+  </section>
+
+  <h2>引擎专属设置</h2>
+  <section>
+    <label>SearXNG 实例地址
+      <input id="searxngUrl" placeholder="https://your-searxng.example">
+      <small class="hint">必须能从 Magpie 宿主访问，并返回 JSON 搜索格式。</small>
+    </label>
+    <label>Tavily 兼容端点
+      <input id="tavilyBaseUrl" placeholder="留空使用官方 https://api.tavily.com/search">
+      <small class="hint">仅对 Tavily 生效；必须是 http(s) 地址，插件会自动补全 /search。</small>
+    </label>
+    <label>DeepSeek 搜索端点
+      <input id="deepseekBaseUrl" placeholder="留空使用官方 https://api.deepseek.com/v1/tools/search">
+      <small class="hint">仅对 DeepSeek 原生搜索生效；可填 base 或完整地址，插件会补全 /v1/tools/search。</small>
+    </label>
+    <label>智谱搜索档位
+      <select id="zhipuSearchEngine">
+        <option value="search_std">标准搜索</option>
+        <option value="search_pro">专业搜索</option>
+        <option value="search_pro_sogou">搜狗增强</option>
+        <option value="search_pro_quark">夸克增强</option>
+      </select>
+      <small class="hint">智谱搜索 API 的 search_engine 参数。</small>
+    </label>
+    <label>秘塔搜索范围
+      <select id="metasoScope">
+        <option value="webpage">网页</option>
+        <option value="document">文库 / PDF</option>
+        <option value="scholar">学术论文</option>
+      </select>
+      <small class="hint">范围越大，单次调用可能消耗更多额度。</small>
+    </label>
+    <label>腾讯元宝模式
+      <select id="yuanbaoMode">
+        <option value="0">自然结果</option>
+        <option value="1">权威 / 多模态</option>
+        <option value="2">混合结果</option>
+      </select>
+      <small class="hint">权威 / 多模态适合天气、股价、汇率等时效信息。</small>
+    </label>
+    <label>腾讯元宝限定站点
+      <input id="yuanbaoSite" placeholder="例如 qq.com；留空搜索全网">
+      <small class="hint">只对腾讯元宝搜索生效，填写主域名即可。</small>
+    </label>
+    <label>DeepSeek 单条摘要上限
+      <input id="deepseekSnippetMax" type="number" min="0" max="10000">
+      <small class="hint">默认 600 字符；0 表示不截断，只影响 DeepSeek 原生搜索的摘要。</small>
+    </label>
+    <label>DeepSeek 摘要总预算
+      <input id="deepseekSnippetBudget" type="number" min="0" max="100000">
+      <small class="hint">默认 0 表示不限制；例如 12000 会按条分配，避免一次塞满上下文。</small>
+    </label>
+  </section>
+
+  <h2>需密钥的独立搜索 API（默认关闭）</h2>
+  <p>以下来源不参与上方聚合设置，必须在 Magpie 搜索 API 中单独添加，并在该 API 的密钥字段填入自己的密钥。它们可能按次计费或只提供有限免费额度，费用与额度以供应商页面为准；不填密钥时调用会直接报错且不会发起网络请求。</p>
+  <div id="keyed" class="keyed"></div>
+
+  <h2>扩展工具</h2>
+  <p>原生联网搜索无需这些工具。开启后只注册下方勾选的工具；工具会增加 Agent 可见入口，并可在资源库中按 Agent 分配。</p>
+  <section>
+    <label class="wide toggle-row">
+      <input id="extraTools" type="checkbox">
+      <span><strong>启用扩展工具</strong><small class="hint">默认关闭；保存后重新开启插件才会更新工具列表。</small></span>
+    </label>
+    <div class="wide">
+      <strong>可用工具</strong>
+      <div id="tools" class="checks tools"></div>
+    </div>
+  </section>
+
+  <p class="foot">搜索结果是不可信外部数据。网页抓取拒绝本地与私有地址。页面本身无法联网；搜索请求经 Magpie 原生搜索流程在插件宿主执行。</p>
+  <div class="actions">
+    <button id="save" type="button">保存设置</button>
+    <button id="reset" type="button">恢复默认值</button>
+  </div>
+</main>
+<script src="_magpie/bridge.js"></script>
+<script src="app.js" defer></script>
+</body>
+</html>

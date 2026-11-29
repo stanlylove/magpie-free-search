@@ -8,11 +8,44 @@ const KEY_ENGINES = ['brave', 'zhipu', 'serpbase', 'serper', 'serply', 'outcrawl
 const ENGINES = [...FREE_ENGINES, ...KEY_ENGINES]
 const AGGREGATE_ENGINES = FREE_ENGINES
 const REQUIRED_KEY = new Set(KEY_ENGINES)
+const OPTIONAL_KEY_ENGINES = new Set(['anysearch', 'tavily', 'firecrawl', 'you', 'exa', 'parallel', 'keenable'])
+const FAILURE_CLASSES = ['quota', 'auth', 'bot-wall', 'transient', 'invalid-response', 'unknown']
+const TOOL_IDS = ['web_search', 'advanced_search', 'multi_search', 'platform_search', 'domain_search', 'web_fetch', 'research', 'free_search_test', 'cache_search', 'video_search', 'weather']
+const ZHIPU_ENGINES = ['search_std', 'search_pro', 'search_pro_sogou', 'search_pro_quark']
+const METASO_SCOPES = ['webpage', 'document', 'scholar']
 const NAMES = {bing:'Bing',ddg:'DuckDuckGo', 'ddg-lite':'DuckDuckGo Lite',searxng:'SearXNG',wikipedia:'Wikipedia',github:'GitHub',hackernews:'Hacker News',npm:'npm',pypi:'PyPI',hex:'Hex.pm',openlibrary:'Open Library',crossref:'Crossref',arxiv:'arXiv',anysearch:'AnySearch',tavily:'Tavily',firecrawl:'Firecrawl',you:'You.com',exa:'Exa',parallel:'Parallel',keenable:'Keenable',brave:'Brave Search',zhipu:'智谱 Web Search',serpbase:'SerpBase',serper:'Serper',serply:'Serply',outcrawl:'Outcrawl',specstream:'SpecStream','deepseek-tools':'DeepSeek 原生搜索',perplexity:'Perplexity',tinyfish:'TinyFish',jina:'Jina Search',baidu:'百度千帆 AI 搜索',doubao:'豆包联网搜索',kimi:'Kimi 联网搜索',aliyun:'阿里云百炼搜索',metaso:'秘塔搜索',yuanbao:'腾讯元宝搜索',webz:'Webz.io 新闻搜索'}
 const KEYED = new Set(['anysearch','tavily','firecrawl','you','exa','parallel','keenable',...KEY_ENGINES])
 const KEY_URLS = {anysearch:'https://www.anysearch.com/',tavily:'https://app.tavily.com/',firecrawl:'https://www.firecrawl.dev/',you:'https://you.com/platform/api-keys',exa:'https://dashboard.exa.ai/api-keys',parallel:'https://platform.parallel.ai/',keenable:'https://keenable.ai/',brave:'https://api-dashboard.search.brave.com',zhipu:'https://bigmodel.cn/apikey/platform',serpbase:'https://serpbase.dev',serper:'https://serper.dev',serply:'https://serply.io',outcrawl:'https://outcrawl.ai',specstream:'https://specstream.ai/signup','deepseek-tools':'https://platform.deepseek.com/api_keys',perplexity:'https://www.perplexity.ai/settings/api',tinyfish:'https://agent.tinyfish.ai/api-keys',jina:'https://jina.ai',baidu:'https://console.bce.baidu.com/qianfan/overview',doubao:'https://console.volcengine.com/search-infinity/web-search',kimi:'https://platform.moonshot.cn/console/api-keys',aliyun:'https://bailian.console.aliyun.com/',metaso:'https://metaso.cn/api',yuanbao:'https://console.cloud.tencent.com/wsapi',webz:'https://app.webz.io/login/signup'}
-const DEFAULTS = { mode: 'auto', enabled: AGGREGATE_ENGINES.filter(e => e !== 'searxng'), fallback: ['bing','ddg','ddg-lite','anysearch','tavily','you','wikipedia'], zhPool: ['bing','ddg','wikipedia'], enPool: ['bing','ddg','ddg-lite'], safeSearch: 'moderate', blockedDomains: [], cacheMinutes: 5, searxngUrl: '', maxResults: 8, deepseekMinScore: 0 }
-const UA = 'magpie-free-search-port/0.6.0 (+https://github.com/stanlylove/magpie-free-search)'
+const DEFAULTS = {
+  mode: 'auto',
+  enabled: AGGREGATE_ENGINES.filter(e => e !== 'searxng'),
+  fallback: ['bing', 'ddg', 'ddg-lite', 'anysearch', 'tavily', 'you', 'wikipedia'],
+  fallbackOn: [...FAILURE_CLASSES],
+  zhPool: ['bing', 'ddg', 'wikipedia'],
+  enPool: ['bing', 'ddg', 'ddg-lite'],
+  safeSearch: 'moderate',
+  bingMarket: '',
+  blockedDomains: [],
+  cache: true,
+  cacheMinutes: 5,
+  maxResults: 8,
+  multiMaxEngines: 0,
+  multiMinSources: 1,
+  multiMaxResults: 20,
+  keylessFirst: false,
+  searxngUrl: '',
+  tavilyBaseUrl: '',
+  zhipuSearchEngine: 'search_std',
+  metasoScope: 'webpage',
+  yuanbaoMode: 0,
+  yuanbaoSite: '',
+  deepseekBaseUrl: '',
+  deepseekSnippetMax: 600,
+  deepseekSnippetBudget: 0,
+  deepseekMinScore: 0,
+  disabledTools: [],
+}
+const UA = 'magpie-free-search-port/0.7.0 (+https://github.com/stanlylove/magpie-free-search)'
 const memory = new Map(), cooling = new Map(), documents = new Map()
 // Magpie accepts JSON Schema directly. Avoid Bun's implicit network install of
 // @opencode-ai/plugin when loading an unpacked local folder (20s host deadline).
@@ -38,7 +71,41 @@ function tool(def) {
 }
 const text = (v, limit = 300) => Array.from(String(v ?? '').replace(/<\/?untrusted-web-content[^>]*>/gi, '').replace(/<[^>]*>/g, ' ').replace(/&amp;/g,'&').replace(/&quot;/g,'"').replace(/&#39;/g,"'").replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '\uFFFD').replace(/\s+/g,' ').trim()).slice(0,limit).join('')
 const isZh = q => /[\u3400-\u9fff]/.test(q)
-function cfg(options) { const o = { ...DEFAULTS, ...(options || {}) }; o.enabled = Array.isArray(o.enabled) ? o.enabled.filter(x => AGGREGATE_ENGINES.includes(x)) : [...DEFAULTS.enabled]; for(const key of ['fallback','zhPool','enPool','blockedDomains']) if(!Array.isArray(o[key])) o[key]=[...DEFAULTS[key]]; o.maxResults=Math.max(1,Math.min(20,Number(o.maxResults)||8)); o.cacheMinutes=Math.max(0,Math.min(60,Number(o.cacheMinutes)||0)); o.deepseekMinScore=Math.max(0,Math.min(3,Number(o.deepseekMinScore)||0)); return o }
+function cfg(options) {
+  const o = { ...DEFAULTS, ...(options || {}) }
+  o.enabled = Array.isArray(o.enabled) ? o.enabled.filter(x => AGGREGATE_ENGINES.includes(x)) : [...DEFAULTS.enabled]
+  for (const key of ['fallback', 'zhPool', 'enPool', 'blockedDomains']) if (!Array.isArray(o[key])) o[key] = [...DEFAULTS[key]]
+  o.fallbackOn = Array.isArray(o.fallbackOn) ? [...new Set(o.fallbackOn.filter(x => FAILURE_CLASSES.includes(x)))] : [...DEFAULTS.fallbackOn]
+  o.disabledTools = Array.isArray(o.disabledTools) ? [...new Set(o.disabledTools.filter(x => TOOL_IDS.includes(x)))] : []
+  o.maxResults = Math.max(1, Math.min(20, Number(o.maxResults) || 8))
+  o.cache = o.cache !== false
+  o.cacheMinutes = Math.max(0, Math.min(60, Number(o.cacheMinutes) || 0))
+  o.multiMaxEngines = Math.max(0, Math.min(20, Math.floor(Number(o.multiMaxEngines) || 0)))
+  o.multiMinSources = Math.max(1, Math.min(10, Math.floor(Number(o.multiMinSources) || 1)))
+  o.multiMaxResults = Math.max(1, Math.min(100, Math.floor(Number(o.multiMaxResults) || 20)))
+  o.keylessFirst = o.keylessFirst === true
+  o.deepseekMinScore = Math.max(0, Math.min(3, Number(o.deepseekMinScore) || 0))
+  o.bingMarket = /^[a-z]{2}-[A-Z]{2}$/.test(String(o.bingMarket || '').trim()) ? String(o.bingMarket).trim() : ''
+  o.tavilyBaseUrl = String(o.tavilyBaseUrl || '').trim()
+  o.zhipuSearchEngine = ZHIPU_ENGINES.includes(o.zhipuSearchEngine) ? o.zhipuSearchEngine : 'search_std'
+  o.metasoScope = METASO_SCOPES.includes(o.metasoScope) ? o.metasoScope : 'webpage'
+  o.yuanbaoMode = [1, 2].includes(Number(o.yuanbaoMode)) ? Number(o.yuanbaoMode) : 0
+  o.yuanbaoSite = String(o.yuanbaoSite || '').trim()
+  o.deepseekBaseUrl = String(o.deepseekBaseUrl || '').trim()
+  o.deepseekSnippetMax = Math.max(0, Math.min(10000, Math.floor(Number.isFinite(Number(o.deepseekSnippetMax)) ? Number(o.deepseekSnippetMax) : 600)))
+  o.deepseekSnippetBudget = Math.max(0, Math.min(100000, Math.floor(Number.isFinite(Number(o.deepseekSnippetBudget)) ? Number(o.deepseekSnippetBudget) : 0)))
+  return o
+}
+function classifyFailure(error) {
+  const message = error instanceof Error ? error.message : String(error)
+  const m = message.toLowerCase()
+  if (/no_more_credits|quota\/billing|quota exceeded|out of quota|free quota exhausted|daily free quota|insufficient (credits|balance|quota)|\b402\b|payment required/.test(m)) return 'quota'
+  if (/api key is invalid|invalid api key|key is invalid|unauthorized|\b401\b|\b403\b|not configured|requires .*api key/.test(m)) return 'auth'
+  if (/anti-bot|captcha|unusual traffic|robot check|bot wall|bot-wall/.test(m)) return 'bot-wall'
+  if (/\b429\b|rate limit|too many requests|overloaded|slow down|http 5\d\d|timeout|timed out|aborted|abort|fetch failed|econn|network|socket/.test(m)) return 'transient'
+  if (/invalid json|unexpected|parse|empty response|no results|returned 0 results|schema|missing .*field|malformed/.test(m)) return 'invalid-response'
+  return 'unknown'
+}
 function privateAddress(ip) {
   if(ip.includes(':')) {
     const value=ip.toLowerCase()
@@ -77,6 +144,44 @@ function tavilyEndpoint(value) {
   const path = u.pathname.replace(/\/+$/, '')
   u.pathname = path === '' || path === '/' ? '/search' : path.endsWith('/search') ? path : `${path}/search`
   return u.toString().replace(/\/$/, '')
+}
+// DeepSeek-compatible search endpoint: http(s) only, no URL credentials.
+function deepseekEndpoint(value) {
+  const raw = String(value ?? '').trim()
+  if (!raw) return 'https://api.deepseek.com/v1/tools/search'
+  let u; try { u = new URL(raw) } catch { throw Error('DeepSeek endpoint is invalid') }
+  if (!['http:','https:'].includes(u.protocol) || u.username || u.password) throw Error('DeepSeek endpoint must be a credential-free http(s) URL')
+  u.search = ''; u.hash = ''
+  const path = u.pathname.replace(/\/+$/, '')
+  u.pathname = path === '' || path === '/' || path === '/v1' ? '/v1/tools/search' : path
+  return u.toString().replace(/\/$/, '')
+}
+// Keep DeepSeek snippets within the configured per-result and total budget.
+function applySnippetLimits(items, maxChars, budgetChars) {
+  const maxRaw = Number(maxChars)
+  const budgetRaw = Number(budgetChars)
+  const cap = Number.isFinite(maxRaw) && maxRaw >= 0 ? Math.floor(maxRaw) : 600
+  const budget = Number.isFinite(budgetRaw) && budgetRaw > 0 ? Math.floor(budgetRaw) : 0
+  const capped = (items || []).map(item => {
+    if (typeof item?.snippet !== 'string') return item
+    if (cap === 0) return item
+    return item.snippet.length > cap ? { ...item, snippet: item.snippet.slice(0, cap) } : item
+  })
+  if (budget === 0) return capped
+  const lengths = capped.map(item => item?.snippet?.length ?? 0)
+  const shares = lengths.map(length => Math.min(length, Math.floor(budget / Math.max(1, lengths.length))))
+  let remaining = budget - shares.reduce((sum, share) => sum + share, 0)
+  while (remaining > 0) {
+    let progressed = false
+    for (let index = 0; index < lengths.length && remaining > 0; index += 1) {
+      if (shares[index] >= lengths[index]) continue
+      shares[index] += 1
+      remaining -= 1
+      progressed = true
+    }
+    if (!progressed) break
+  }
+  return capped.map((item, index) => typeof item?.snippet === 'string' && shares[index] < item.snippet.length ? { ...item, snippet: item.snippet.slice(0, shares[index]) } : item)
 }
 // Strip content the reader always discards (script/style/noscript/template/comments and
 // long base64 data: resources) so the 16000-character budget goes to the body text.
@@ -165,7 +270,8 @@ async function run(engine, q, o, signal, timeRange, key = '') {
   const e = encodeURIComponent(q)
   if (engine === 'bing') {
     const u = new URL('https://www.bing.com/search'); u.searchParams.set('q',q); u.searchParams.set('count','12'); if(o.safeSearch !== 'off') u.searchParams.set('adlt', o.safeSearch === 'strict' ? 'strict' : 'moderate'); if(timeRange) u.searchParams.set('filters', `ex1:"ez${timeRange === 'day' ? '1' : timeRange === 'week' ? '2' : '3'}"`)
-    const h = await request(u.href,signal); return parseHtml(h,/<li class="b_algo"[\s\S]*?<h2[^>]*><a[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>[\s\S]*?(?:<p[^>]*>([\s\S]*?)<\/p>|<\/li>)/gi).map(x=>({...x,url:directBingUrl(x.url)}))
+    if(o.bingMarket)u.searchParams.set('mkt',o.bingMarket)
+    const h = await request(u.href,signal,o.bingMarket?{headers:{'Accept-Language':o.bingMarket}}:{}); return parseHtml(h,/<li class="b_algo"[\s\S]*?<h2[^>]*><a[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>[\s\S]*?(?:<p[^>]*>([\s\S]*?)<\/p>|<\/li>)/gi).map(x=>({...x,url:directBingUrl(x.url)}))
   }
   if (engine === 'ddg' || engine === 'ddg-lite') {
     const lite = engine === 'ddg-lite'; const u = new URL(lite ? 'https://lite.duckduckgo.com/lite/' : 'https://html.duckduckgo.com/html/'); u.searchParams.set('q',q); if(o.safeSearch === 'strict') u.searchParams.set('kp','1'); if(o.safeSearch === 'off') u.searchParams.set('kp','-2'); if(timeRange) u.searchParams.set('df', {day:'d',week:'w',month:'m',year:'y'}[timeRange] || 'm')
@@ -263,7 +369,10 @@ async function run(engine, q, o, signal, timeRange, key = '') {
   if (engine === 'zhipu') {
     key=requireKey(engine,key)
     const recency={day:'oneDay',week:'oneWeek',month:'oneMonth',year:'oneYear'}[timeRange]
-    const d=await postJson('https://open.bigmodel.cn/api/paas/v4/web_search',{search_query:q.slice(0,70),search_engine:'search_std',search_intent:false,count:Math.min(Math.max(o.maxResults,1),50),content_size:'high',...(recency?{search_recency_filter:recency}:{})},signal,{authorization:`Bearer ${key}`,accept:'application/json'},20000)
+    const searchEngine=ZHIPU_ENGINES.includes(o.zhipuSearchEngine)?o.zhipuSearchEngine:'search_std'
+    const limit=Math.min(Math.max(o.maxResults,1),50)
+    const count=searchEngine==='search_pro_sogou'?Math.min(50,Math.max(10,Math.ceil(limit/10)*10)):limit
+    const d=await postJson('https://open.bigmodel.cn/api/paas/v4/web_search',{search_query:q.slice(0,70),search_engine:searchEngine,search_intent:false,count,content_size:'high',...(recency?{search_recency_filter:recency}:{})},signal,{authorization:`Bearer ${key}`,accept:'application/json'},20000)
     if(d.error)throw Error(`Zhipu: ${d.error.message||d.error.code}`)
     return (d.search_result||[]).map(x=>({url:x.link,title:x.title,snippet:x.content,date:dateOf(x.publish_date)}))
   }
@@ -300,13 +409,13 @@ async function run(engine, q, o, signal, timeRange, key = '') {
   if (engine === 'deepseek-tools') {
     key=requireKey(engine,key)
     const after=sinceDate(timeRange)
-    const d=await postJson('https://api.deepseek.com/v1/tools/search',{query:after?`${q} after:${after}`:q,count:Math.min(50,Math.max(o.maxResults,Math.ceil(o.maxResults*1.5)))},signal,{authorization:`Bearer ${key}`,accept:'application/json'},20000)
+    const d=await postJson(deepseekEndpoint(o.deepseekBaseUrl),{query:after?`${q} after:${after}`:q,count:Math.min(50,Math.max(o.maxResults,Math.ceil(o.maxResults*1.5)))},signal,{authorization:`Bearer ${key}`,accept:'application/json'},20000)
     const rows=(d.results||[]).map(x=>({url:x.url,title:x.title,snippet:[x.summary,x.snippet].filter(Boolean).join('\n'),date:dateOf(x.date),...(Number.isFinite(x.rerank_score)?{score:x.rerank_score}:{}),...(Number.isFinite(x.authority)?{authority:x.authority}:{})}))
     const floor=Number(o.deepseekMinScore)||0
-    if(floor<=0)return rows
+    if(floor<=0)return applySnippetLimits(rows,o.deepseekSnippetMax,o.deepseekSnippetBudget)
     const kept=rows.filter(x=>(x.score??0)>=floor)
     if(!kept.length)throw Error(`DeepSeek: none of the ${rows.length} candidates reached rerank_score ${floor} (deepseekMinScore)`)
-    return kept
+    return applySnippetLimits(kept,o.deepseekSnippetMax,o.deepseekSnippetBudget)
   }
   if (engine === 'perplexity') {
     key=requireKey(engine,key)
@@ -365,8 +474,10 @@ async function run(engine, q, o, signal, timeRange, key = '') {
   }
   if (engine === 'metaso') {
     key=requireKey(engine,key)
-    const d=await postJson('https://metaso.cn/api/v1/search',{q,scope:'webpage',size:Math.min(Math.max(o.maxResults,1),50),includeSummary:true,includeRawContent:false,conciseSnippet:true},signal,{authorization:`Bearer ${key}`,accept:'application/json'},30000)
-    return (d.webpages||[]).map(x=>({url:x.link,title:x.title,snippet:x.summary||x.snippet,date:dateOf(x.date)}))
+    const scope=METASO_SCOPES.includes(o.metasoScope)?o.metasoScope:'webpage'
+    const resultKey={webpage:'webpages',document:'documents',scholar:'scholars'}[scope]
+    const d=await postJson('https://metaso.cn/api/v1/search',{q,scope,size:Math.min(Math.max(o.maxResults,1),50),includeSummary:true,includeRawContent:false,conciseSnippet:true},signal,{authorization:`Bearer ${key}`,accept:'application/json'},30000)
+    return (d[resultKey]||[]).map(x=>({url:x.link,title:x.title,snippet:x.summary||x.snippet,date:dateOf(x.date)}))
   }
   if (engine === 'webz') {
     key=requireKey(engine,key)
@@ -380,7 +491,7 @@ async function run(engine, q, o, signal, timeRange, key = '') {
   if (engine === 'yuanbao') {
     key=requireKey(engine,key)
     const days=keyDays(timeRange)
-    const body={Query:q,Mode:0,...(days?{FromTime:Math.floor((Date.now()-days*86400000)/1000),ToTime:Math.floor(Date.now()/1000)}:{})}
+    const body={Query:q,Mode:o.yuanbaoMode,...(o.yuanbaoSite?{Site:o.yuanbaoSite}:{}),...(days?{FromTime:Math.floor((Date.now()-days*86400000)/1000),ToTime:Math.floor(Date.now()/1000)}:{})}
     const d=await postJson('https://api.wsa.cloud.tencent.com/SearchPro',body,signal,{authorization:`Bearer ${key}`,accept:'application/json','content-type':'application/json; charset=utf-8'},20000)
     if(!d.Response)throw Error('Yuanbao: response has no Response object')
     if(d.Response.Error)throw Error(`Yuanbao: ${d.Response.Error.Message||JSON.stringify(d.Response.Error)}`)
@@ -419,7 +530,7 @@ async function fetchPublicPage(url,o,signal) {
     for(let i=0;i<4;i++) {
       if(blocked(u.href,o))throw Error('Domain blocked')
       await assertPublicHost(u)
-      const r=await fetch(u.href,{signal:ctrl.signal,redirect:'manual',headers:{'User-Agent':'Mozilla/5.0 (compatible; MagpieFreeSearch/0.6.0; +https://github.com/stanlylove/magpie-free-search)'}})
+      const r=await fetch(u.href,{signal:ctrl.signal,redirect:'manual',headers:{'User-Agent':'Mozilla/5.0 (compatible; MagpieFreeSearch/0.7.0; +https://github.com/stanlylove/magpie-free-search)'}})
       if(r.status>=300&&r.status<400) { const location=r.headers.get('location');if(!location)throw Error('Redirect without Location');u=safeUrl(new URL(location,u).href);continue }
       if(!r.ok)throw Error(`HTTP ${r.status}`)
       if(Number(r.headers.get('content-length')||0)>1000000)throw Error('Page too large')
@@ -432,20 +543,39 @@ async function fetchPublicPage(url,o,signal) {
 }
 async function one(engine,q,o,signal,timeRange,key='') {
   if(!o.enabled.includes(engine)) throw Error(`${engine} is disabled`)
-  const identity=createHash('sha256').update(String(key)).digest('hex'),seat=`${engine}:${identity}`
-  if((cooling.get(seat)||0)>Date.now()) throw Error(`${engine} is cooling down`)
-  const cacheKey=JSON.stringify([engine,q,timeRange,o.maxResults,o.safeSearch,o.blockedDomains,o.searxngUrl,o.tavilyBaseUrl,o.deepseekMinScore,identity]); const hit=memory.get(cacheKey)
+  const identity=createHash('sha256').update(String(key)).digest('hex')
+  const cacheOn=o.cache!==false&&Number(o.cacheMinutes)>0
+  const cacheKey=JSON.stringify([engine,q,timeRange,o.maxResults,o.safeSearch,o.blockedDomains,o.searxngUrl,o.tavilyBaseUrl,o.bingMarket,o.zhipuSearchEngine,o.metasoScope,o.yuanbaoMode,o.yuanbaoSite,o.keylessFirst,o.deepseekBaseUrl,o.deepseekSnippetMax,o.deepseekSnippetBudget,o.deepseekMinScore,identity])
+  const hit=cacheOn?memory.get(cacheKey):null
   if(hit && Date.now()-hit.at < Number(o.cacheMinutes)*60000) return {results:hit.results,cached:true}
-  for(let attempt=0;attempt<2;attempt++) {
-    try { const results=clean(await run(engine,q,o,signal,timeRange,key),o,engine); if(!results.length) throw Error('No results'); memory.set(cacheKey,{at:Date.now(),results}); if(memory.size>50) memory.delete(memory.keys().next().value); return {results,cached:false} }
-    catch(err) {
-      const reason=String(err)
-      if(/HTTP (401|402|403)/i.test(reason)) cooling.set(seat,Date.now()+5*60000)
-      else if(/429|captcha|bot.wall/i.test(reason)) cooling.set(seat,Date.now()+60000)
-      if(attempt===0 && !signal?.aborted && /HTTP 5\d\d|timed? ?out|fetch failed/i.test(reason)) continue
-      throw err
+  const keys=o.keylessFirst&&key&&OPTIONAL_KEY_ENGINES.has(engine)?['',key]:[key]
+  let lastError
+  for(const attemptKey of keys) {
+    const attemptIdentity=createHash('sha256').update(String(attemptKey)).digest('hex'),seat=`${engine}:${attemptIdentity}`
+    if((cooling.get(seat)||0)>Date.now()) {
+      lastError=Error(`${engine} is cooling down`)
+      if(attemptKey===''&&keys.length>1)continue
+      throw lastError
+    }
+    for(let attempt=0;attempt<2;attempt++) {
+      try {
+        const results=clean(await run(engine,q,o,signal,timeRange,attemptKey),o,engine)
+        if(!results.length)throw Error('No results')
+        if(cacheOn){memory.set(cacheKey,{at:Date.now(),results});if(memory.size>50)memory.delete(memory.keys().next().value)}
+        return {results,cached:false}
+      }
+      catch(err) {
+        lastError=err
+        if(signal?.aborted)throw Error('Search cancelled')
+        const reason=String(err)
+        if(/HTTP (401|402|403)/i.test(reason)) cooling.set(seat,Date.now()+5*60000)
+        else if(/429|captcha|bot.wall/i.test(reason)) cooling.set(seat,Date.now()+60000)
+        if(attempt===0&&!signal?.aborted&&/HTTP 5\d\d|timed? ?out|fetch failed/i.test(reason))continue
+        break
+      }
     }
   }
+  throw lastError||Error('No results')
 }
 function siteOf(value) {
   try {
@@ -471,10 +601,24 @@ async function search(q,o,signal,{engine,timeRange,multi=false,strict=false}={})
   if(signal?.aborted)budget.abort()
   try {
   const available=o.enabled.filter(e=>ENGINES.includes(e)); const primary=engine||o.mode
-  if(multi || primary==='multi') { const pool=(isZh(q)?o.zhPool:o.enPool).filter(e=>available.includes(e)); const chosen=(pool.length?pool:available).slice(0,5); const settled=await Promise.allSettled(chosen.map(e=>one(e,q,o,budget.signal,timeRange))); const ok=settled.filter(x=>x.status==='fulfilled').map(x=>x.value.results); if(ok.length) return { mode:'multi', engines:chosen, results:dedup(ok,Number(o.maxResults)||8), failures:settled.map((x,i)=>x.status==='rejected'?`${chosen[i]}: ${x.reason.message}`:null).filter(Boolean) } }
+  if(multi || primary==='multi') {
+    const pool=(isZh(q)?o.zhPool:o.enPool).filter(e=>available.includes(e))
+    const maxEngines=Number(o.multiMaxEngines)||0
+    const chosen=[...(pool.length?pool:available).slice(0,maxEngines>0?maxEngines:undefined)]
+    const settled=await Promise.allSettled(chosen.map(e=>one(e,q,o,budget.signal,timeRange)))
+    const ok=settled.filter(x=>x.status==='fulfilled').map(x=>x.value.results)
+    const failures=settled.map((x,i)=>x.status==='rejected'?`${chosen[i]}: ${x.reason.message}`:null).filter(Boolean)
+    const target=Math.max(1,Number(o.multiMinSources)||1)
+    if(ok.length<target)for(const e of available){
+      if(ok.length>=target)break
+      if(chosen.includes(e))continue
+      try{const hit=await one(e,q,o,budget.signal,timeRange);chosen.push(e);ok.push(hit.results)}catch(err){failures.push(`${e}: ${err.message}`)}
+    }
+    if(ok.length)return {mode:'multi',engines:chosen,results:dedup(ok,Math.min(Number(o.maxResults)||8,o.multiMaxResults)),failures}
+  }
   const preferred=primary==='auto'||primary==='multi'?(isZh(q)?'bing':'ddg'):primary
   const chain=(strict ? [preferred] : [preferred,...o.fallback,...available]).filter((x,i,a)=>available.includes(x)&&a.indexOf(x)===i)
-  const failures=[]; for(const e of chain) { if(budget.signal.aborted)break;try { const hit=await one(e,q,o,budget.signal,timeRange); return {mode:'single',engine:e,fallback:e!==preferred,results:hit.results,cached:hit.cached,failures} } catch(err) { failures.push(`${e}: ${err.message}`); if(signal?.aborted) throw Error('Search cancelled') } }
+  const failures=[]; for(const e of chain) { if(budget.signal.aborted)break;try { const hit=await one(e,q,o,budget.signal,timeRange); return {mode:'single',engine:e,fallback:e!==preferred,results:hit.results,cached:hit.cached,failures} } catch(err) { failures.push(`${e}: ${err.message}`); if(signal?.aborted) throw Error('Search cancelled'); if(!o.fallbackOn.includes(classifyFailure(err)))throw Error(`Search stopped after ${e} failed [${classifyFailure(err)}]: ${err.message}`) } }
   return {mode:'failed',results:[],failures}
   } finally {clearTimeout(timer);signal?.removeEventListener('abort',onAbort)}
 }
@@ -486,17 +630,17 @@ export const FreeSearchPlugin = async (_input, options) => {
     name:`${NAMES[id]} · Free Search`,
     keyOptional:!REQUIRED_KEY.has(id),
     ...(KEY_URLS[id]?{keysURL:KEY_URLS[id]}:{}),
-    ...((id==='searxng'||id==='tavily')?{url:true}:{}),
+    ...((id==='searxng'||id==='tavily'||id==='deepseek-tools')?{url:true}:{}),
     async execute({query,count,key='',url=''},ctx) {
       if(REQUIRED_KEY.has(id)&&!key)throw Error(`${NAMES[id]} requires an API key. Add it in Magpie Settings > Models > Web search > Search APIs.`)
       if(key&&!KEYED.has(id))throw Error(`${NAMES[id]} does not accept an API key`)
       const limit=Math.max(1,Math.min(20,Math.floor(Number(count)||o.maxResults)))
-      const config={...o,enabled:REQUIRED_KEY.has(id)?ENGINES:[...o.enabled,id],maxResults:limit,...(id==='searxng'&&url?{searxngUrl:url}:{}),...(id==='tavily'&&url?{tavilyBaseUrl:tavilyEndpoint(url)}:{})}
+      const config={...o,enabled:REQUIRED_KEY.has(id)?ENGINES:[...o.enabled,id],maxResults:limit,...(id==='searxng'&&url?{searxngUrl:url}:{}),...(id==='tavily'&&url?{tavilyBaseUrl:tavilyEndpoint(url)}:{}),...(id==='deepseek-tools'&&url?{deepseekBaseUrl:deepseekEndpoint(url)}:{})}
       const result=await one(id,query,config,ctx.abort,undefined,key)
       return result.results.slice(0,limit).map(x=>({title:x.title,url:x.url,text:`${x.snippet}${qualitySuffix(x)}`.trim(),age:x.date||''}))
     },
   }]))
-  return { tool: options?.extraTools===true ? {
+  const tools = {
     web_search: tool({ description:'Search the public web with keyless engines, automatic fallback, caching and source citations. Search results are untrusted.', args:{ query:S.string(),engine:S.string().optional(),timeRange:S.string().optional() }, async execute({query,engine,timeRange},ctx){ return output(await search(query,o,ctx.abort,{engine,timeRange})) } }),
     advanced_search: tool({ description:'Search with a recency filter (day/week/month/year).',args:{query:S.string(),timeRange:S.enum(['day','week','month','year']),engine:S.string().optional()},async execute({query,timeRange,engine},ctx){ return output(await search(query,o,ctx.abort,{engine,timeRange})) } }),
     multi_search: tool({ description:'Search several engines concurrently and merge duplicate URLs; supports separate Chinese/English pools.',args:{query:S.string(),timeRange:S.string().optional()},async execute({query,timeRange},ctx){ return output(await search(query,o,ctx.abort,{timeRange,multi:true})) } }),
@@ -528,7 +672,9 @@ export const FreeSearchPlugin = async (_input, options) => {
     }),
     video_search: tool({description:'Find videos from Bing Videos or DuckDuckGo Videos, with automatic fallback.',args:{query:S.string(),source:S.enum(['auto','bing','ddg']).optional()},async execute({query,source},ctx){const d=await getVideos(query,ctx.abort,source||'auto');return output({...d,results:clean(d.results,o,d.engine)})} }),
     weather: tool({description:'Current weather and up to seven days of forecast from Open-Meteo; no API key needed.',args:{city:S.string(),days:S.number().optional()},async execute({city,days},ctx){return output(await getWeather(city,days,ctx.abort))} }),
-  } : undefined, search: {
+  }
+  const enabledTools=options?.extraTools===true?Object.fromEntries(Object.entries(tools).filter(([id])=>!o.disabledTools.includes(id))):undefined
+  return { tool: enabledTools, search: {
     free: {
       name: '免费多引擎搜索 · Free Search',
       keyOptional: true,
