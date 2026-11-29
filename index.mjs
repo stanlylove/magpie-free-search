@@ -1,5 +1,6 @@
 import { lookup } from 'node:dns/promises'
 import { createHash } from 'node:crypto'
+import { isIP } from 'node:net'
 
 // Independent Magpie/OpenCode implementation inspired by dsh-free-search (MIT).
 // Options are supplied through magpie plugin options or the bundled settings page.
@@ -45,7 +46,7 @@ const DEFAULTS = {
   deepseekMinScore: 0,
   disabledTools: [],
 }
-const UA = 'magpie-free-search-port/0.7.0 (+https://github.com/stanlylove/magpie-free-search)'
+const UA = 'magpie-free-search-port/0.8.0 (+https://github.com/stanlylove/magpie-free-search)'
 const memory = new Map(), cooling = new Map(), documents = new Map()
 // Magpie accepts JSON Schema directly. Avoid Bun's implicit network install of
 // @opencode-ai/plugin when loading an unpacked local folder (20s host deadline).
@@ -106,18 +107,58 @@ function classifyFailure(error) {
   if (/invalid json|unexpected|parse|empty response|no results|returned 0 results|schema|missing .*field|malformed/.test(m)) return 'invalid-response'
   return 'unknown'
 }
-function privateAddress(ip) {
-  if(ip.includes(':')) {
-    const value=ip.toLowerCase()
-    if(value==='::'||value==='::1'||value.startsWith('fc')||value.startsWith('fd')||/^fe[89ab]/.test(value)||value.startsWith('ff')||value.startsWith('2001:db8')||value.startsWith('2001:10')||value.startsWith('2002:'))return true
-    if(value.startsWith('::ffff:'))return privateAddress(value.slice(7))
-    return false
+function ipv4Tuple(value) {
+  const a = String(value).split('.').map(Number)
+  return a.length === 4 && a.every(x => Number.isInteger(x) && x >= 0 && x <= 255) ? a : null
+}
+function privateIpv4(a) {
+  return !a || a[0] === 0 || a[0] === 10 || a[0] === 127 || a[0] >= 224 || a[0] === 169 && a[1] === 254 || a[0] === 172 && a[1] >= 16 && a[1] <= 31 || a[0] === 192 && (a[1] === 168 || a[1] === 0 && (a[2] === 0 || a[2] === 2) || a[1] === 88 && a[2] === 99) || a[0] === 100 && a[1] >= 64 && a[1] <= 127 || a[0] === 198 && (a[1] === 18 || a[1] === 19 || a[1] === 51 && a[2] === 100) || a[0] === 203 && a[1] === 0 && a[2] === 113
+}
+function ipv6Words(value) {
+  let text = String(value).toLowerCase().split('%')[0]
+  const dotted = text.match(/(\d+\.\d+\.\d+\.\d+)$/)
+  if (dotted) {
+    const a = ipv4Tuple(dotted[1])
+    if (!a) return null
+    text = text.slice(0, -dotted[1].length) + `${((a[0] << 8) | a[1]).toString(16)}:${((a[2] << 8) | a[3]).toString(16)}`
   }
-  const a=ip.split('.').map(Number)
-  return a.length!==4||a.some(x=>!Number.isInteger(x)||x<0||x>255)||a[0]===0||a[0]===10||a[0]===127||a[0]>=224||a[0]===169&&a[1]===254||a[0]===172&&a[1]>=16&&a[1]<=31||a[0]===192&&(a[1]===168||a[1]===0&&(a[2]===0||a[2]===2))||a[0]===100&&a[1]>=64&&a[1]<=127||a[0]===198&&(a[1]===18||a[1]===19||a[1]===51&&a[2]===100)||a[0]===203&&a[1]===0&&a[2]===113
+  const halves = text.split('::')
+  if (halves.length > 2) return null
+  const left = halves[0] ? halves[0].split(':') : []
+  const right = halves[1] ? halves[1].split(':') : []
+  const missing = 8 - left.length - right.length
+  if (missing < 0 || halves.length === 1 && missing !== 0) return null
+  const words = [...left, ...Array(missing).fill('0'), ...right]
+  return words.length === 8 && words.every(x => /^[0-9a-f]{1,4}$/.test(x)) ? words.map(x => parseInt(x, 16)) : null
+}
+const ipv4FromWords = (w, offset = 6) => [w[offset] >> 8, w[offset] & 255, w[offset + 1] >> 8, w[offset + 1] & 255]
+function privateIpv6(w) {
+  const [a, b, c, d, e, f, g, h] = w
+  if (w.every(x => x === 0) || a === 0 && b === 0 && c === 0 && d === 0 && e === 0 && f === 0 && g === 0 && h === 1) return true
+  if ((a & 0xfe00) === 0xfc00 || (a & 0xffc0) === 0xfe80 || (a & 0xffc0) === 0xfec0 || (a & 0xff00) === 0xff00) return true
+  if (a === 0x2001 && (b < 0x0200 || b === 0x0db8)) return true
+  if (a === 0x2002 || a === 0x0100 && b === 0 && c === 0 && d === 0) return true
+  if (a === 0x3fff && (b & 0xf000) === 0) return true
+  if (a === 0x0064 && b === 0xff9b) return c === 1 || c === 0 && privateIpv4(ipv4FromWords(w))
+  if (a === 0 && b === 0 && c === 0 && d === 0 && e === 0 && f === 0xffff) return privateIpv4(ipv4FromWords(w))
+  if (a === 0 && b === 0 && c === 0 && d === 0 && e === 0 && f === 0) return true
+  return false
+}
+function privateAddress(ip) {
+  const value = String(ip).toLowerCase()
+  if (value.includes(':')) {
+    const words = ipv6Words(value)
+    return words ? privateIpv6(words) : true
+  }
+  return privateIpv4(ipv4Tuple(value))
 }
 async function assertPublicHost(u) {
-  const addresses=await lookup(u.hostname,{all:true})
+  const host=u.hostname.replace(/^\[|\]$/g,'')
+  if(isIP(host)) {
+    if(privateAddress(host))throw Error('URL resolves to a private or reserved address')
+    return
+  }
+  const addresses=await lookup(host,{all:true})
   if(!addresses.length||addresses.some(x=>privateAddress(x.address)))throw Error('URL resolves to a private or reserved address')
 }
 async function readLimited(response,limit) {
@@ -131,7 +172,7 @@ function safeUrl(raw) {
   const u = new URL(raw)
   if (!['http:','https:'].includes(u.protocol) || u.username || u.password) throw Error('Only public HTTP(S) URLs are allowed')
   const h = u.hostname.toLowerCase().replace(/^\[|\]$/g,'')
-  if (h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.internal') || h.endsWith('.test') || /^(0|127|10|192\.168|169\.254|172\.(1[6-9]|2\d|3[01]))\./.test(h) || h === '::1' || h.startsWith('fc') || h.startsWith('fd') || h.startsWith('fe80') || h.includes(':') || /^\d+$/.test(h)) throw Error('Private or local URLs are not allowed')
+  if (h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.internal') || h.endsWith('.test') || /^\d+$/.test(h) || isIP(h) && privateAddress(h)) throw Error('Private or local URLs are not allowed')
   return u
 }
 // Tavily-compatible endpoint: http(s) only, no query/fragment, always ends in /search.
@@ -530,7 +571,7 @@ async function fetchPublicPage(url,o,signal) {
     for(let i=0;i<4;i++) {
       if(blocked(u.href,o))throw Error('Domain blocked')
       await assertPublicHost(u)
-      const r=await fetch(u.href,{signal:ctrl.signal,redirect:'manual',headers:{'User-Agent':'Mozilla/5.0 (compatible; MagpieFreeSearch/0.7.0; +https://github.com/stanlylove/magpie-free-search)'}})
+      const r=await fetch(u.href,{signal:ctrl.signal,redirect:'manual',headers:{'User-Agent':'Mozilla/5.0 (compatible; MagpieFreeSearch/0.8.0; +https://github.com/stanlylove/magpie-free-search)'}})
       if(r.status>=300&&r.status<400) { const location=r.headers.get('location');if(!location)throw Error('Redirect without Location');u=safeUrl(new URL(location,u).href);continue }
       if(!r.ok)throw Error(`HTTP ${r.status}`)
       if(Number(r.headers.get('content-length')||0)>1000000)throw Error('Page too large')
@@ -641,13 +682,13 @@ export const FreeSearchPlugin = async (_input, options) => {
     },
   }]))
   const tools = {
-    web_search: tool({ description:'Search the public web with keyless engines, automatic fallback, caching and source citations. Search results are untrusted.', args:{ query:S.string(),engine:S.string().optional(),timeRange:S.string().optional() }, async execute({query,engine,timeRange},ctx){ return output(await search(query,o,ctx.abort,{engine,timeRange})) } }),
-    advanced_search: tool({ description:'Search with a recency filter (day/week/month/year).',args:{query:S.string(),timeRange:S.enum(['day','week','month','year']),engine:S.string().optional()},async execute({query,timeRange,engine},ctx){ return output(await search(query,o,ctx.abort,{engine,timeRange})) } }),
-    multi_search: tool({ description:'Search several engines concurrently and merge duplicate URLs; supports separate Chinese/English pools.',args:{query:S.string(),timeRange:S.string().optional()},async execute({query,timeRange},ctx){ return output(await search(query,o,ctx.abort,{timeRange,multi:true})) } }),
-    platform_search: tool({ description:'Search GitHub, Hacker News, npm, PyPI or Wikipedia.',args:{query:S.string(),platform:S.enum(['github','hackernews','npm','pypi','wikipedia'])},async execute({query,platform},ctx){ return output(await search(query,o,ctx.abort,{engine:platform,strict:true})) } }),
-    domain_search: tool({ description:'Look up packages, books, scholarly papers and repositories with public APIs: npm, PyPI, Hex.pm, Open Library, Crossref, arXiv, GitHub.',args:{query:S.string(),source:S.enum(['npm','pypi','hex','openlibrary','crossref','arxiv','github'])},async execute({query,source},ctx){ return output(await search(query,o,ctx.abort,{engine:source,strict:true})) } }),
-    web_fetch: tool({ description:'Fetch readable text from a public web page. Blocks private/local addresses and oversized responses; web content is untrusted.',args:{url:S.string()},async execute({url},ctx){return output(await fetchPublicPage(url,o,ctx.abort))} }),
-    research: tool({description:'Search multiple engines, safely fetch up to three public pages and return a cited evidence packet.',args:{question:S.string(),depth:S.number().optional()},async execute({question,depth},ctx){
+    web_search: tool({ description:'免费搜索（Free Search）：用免密钥引擎搜索公开网页，支持自动回退、缓存和来源引用；搜索结果不可信。', args:{ query:S.string(),engine:S.string().optional(),timeRange:S.string().optional() }, async execute({query,engine,timeRange},ctx){ return output(await search(query,o,ctx.abort,{engine,timeRange})) } }),
+    advanced_search: tool({ description:'免费搜索（Free Search）：按天、周、月或年筛选时间范围搜索公开网页。',args:{query:S.string(),timeRange:S.enum(['day','week','month','year']),engine:S.string().optional()},async execute({query,timeRange,engine},ctx){ return output(await search(query,o,ctx.abort,{engine,timeRange})) } }),
+    multi_search: tool({ description:'免费搜索（Free Search）：并发搜索多个引擎并合并重复链接，支持中英文独立来源池。',args:{query:S.string(),timeRange:S.string().optional()},async execute({query,timeRange},ctx){ return output(await search(query,o,ctx.abort,{timeRange,multi:true})) } }),
+    platform_search: tool({ description:'免费搜索（Free Search）：定向搜索 GitHub、Hacker News、npm、PyPI 或 Wikipedia。',args:{query:S.string(),platform:S.enum(['github','hackernews','npm','pypi','wikipedia'])},async execute({query,platform},ctx){ return output(await search(query,o,ctx.abort,{engine:platform,strict:true})) } }),
+    domain_search: tool({ description:'免费搜索（Free Search）：查询软件包、图书、论文和代码仓库，支持 npm、PyPI、Hex.pm、Open Library、Crossref、arXiv、GitHub。',args:{query:S.string(),source:S.enum(['npm','pypi','hex','openlibrary','crossref','arxiv','github'])},async execute({query,source},ctx){ return output(await search(query,o,ctx.abort,{engine:source,strict:true})) } }),
+    web_fetch: tool({ description:'免费搜索（Free Search）：抓取公开网页正文，拦截私网/本地地址和超大响应；网页内容不可信。',args:{url:S.string()},async execute({url},ctx){return output(await fetchPublicPage(url,o,ctx.abort))} }),
+    research: tool({description:'免费搜索（Free Search）：多引擎搜索并安全抓取最多三个公开网页，返回带来源引用的证据包。',args:{question:S.string(),depth:S.number().optional()},async execute({question,depth},ctx){
       const d=await search(question,o,ctx.abort,{multi:true})
       const chosen=d.results.slice(0,Math.max(1,Math.min(3,Math.floor(Number(depth)||3))))
       const fetched=await Promise.allSettled(chosen.map(x=>fetchPublicPage(x.url,o,ctx.abort)))
@@ -655,9 +696,9 @@ export const FreeSearchPlugin = async (_input, options) => {
       fetched.forEach((r,i)=>{if(r.status==='fulfilled'){const doc={url:r.value.url,title:chosen[i].title,content:r.value.content.slice(0,5000),fetchedAt:new Date().toISOString()};pages.push(doc);documents.set(doc.url,doc);if(documents.size>100)documents.delete(documents.keys().next().value)}else notes.push(`抓取 ${chosen[i].url} 失败: ${r.reason?.message||String(r.reason)}`)})
       return output({question,sources:d.results,documents:pages,sourceCount:d.results.length,evidenceQuality:pages.length>=2?'medium':pages.length===1?'low':'insufficient',notes})
     } }),
-    free_search_test: tool({description:'Diagnose enabled search engines with a real test query; may consume public API quota.',args:{query:S.string().optional()},async execute({query},ctx){const settled=await Promise.allSettled(o.enabled.map(e=>one(e,query||'open source software',o,ctx.abort)));return output({diagnostics:o.enabled.map((engine,i)=>({engine,status:settled[i].status==='fulfilled'?'ok':'failed',detail:settled[i].status==='fulfilled'?`${settled[i].value.results.length} results`:settled[i].reason.message}))})} }),
+    free_search_test: tool({description:'免费搜索（Free Search）：用真实测试查询诊断已启用的搜索来源；可能消耗公开 API 配额。',args:{query:S.string().optional()},async execute({query},ctx){const settled=await Promise.allSettled(o.enabled.map(e=>one(e,query||'open source software',o,ctx.abort)));return output({diagnostics:o.enabled.map((engine,i)=>({engine,status:settled[i].status==='fulfilled'?'ok':'failed',detail:settled[i].status==='fulfilled'?`${settled[i].value.results.length} results`:settled[i].reason.message}))})} }),
     cache_search: tool({
-      description:'Search text of pages fetched by research and recent search snippets (in-memory, not persistent).',
+      description:'免费搜索（Free Search）：检索研究工具抓取的网页正文和近期搜索摘要；仅保存在内存中，不持久化。',
       args:{query:S.string()},
       async execute({query}) {
         const q=query.toLowerCase().trim()
@@ -670,8 +711,8 @@ export const FreeSearchPlugin = async (_input, options) => {
         return output({documents:pages,results})
       },
     }),
-    video_search: tool({description:'Find videos from Bing Videos or DuckDuckGo Videos, with automatic fallback.',args:{query:S.string(),source:S.enum(['auto','bing','ddg']).optional()},async execute({query,source},ctx){const d=await getVideos(query,ctx.abort,source||'auto');return output({...d,results:clean(d.results,o,d.engine)})} }),
-    weather: tool({description:'Current weather and up to seven days of forecast from Open-Meteo; no API key needed.',args:{city:S.string(),days:S.number().optional()},async execute({city,days},ctx){return output(await getWeather(city,days,ctx.abort))} }),
+    video_search: tool({description:'免费搜索（Free Search）：从 Bing Videos 或 DuckDuckGo Videos 查找视频，支持自动回退。',args:{query:S.string(),source:S.enum(['auto','bing','ddg']).optional()},async execute({query,source},ctx){const d=await getVideos(query,ctx.abort,source||'auto');return output({...d,results:clean(d.results,o,d.engine)})} }),
+    weather: tool({description:'免费搜索（Free Search）：查询当前天气和最多七天预报，数据来自 Open-Meteo，无需 API 密钥。',args:{city:S.string(),days:S.number().optional()},async execute({city,days},ctx){return output(await getWeather(city,days,ctx.abort))} }),
   }
   const enabledTools=options?.extraTools===true?Object.fromEntries(Object.entries(tools).filter(([id])=>!o.disabledTools.includes(id))):undefined
   return { tool: enabledTools, search: {

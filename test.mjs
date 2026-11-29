@@ -11,6 +11,12 @@ const withFetch = async (mock, action) => { globalThis.fetch = mock; try { retur
 
 test('Magpie 只声明 settings 面板，不注册独立插件页面', () => {
   const p = JSON.parse(readFileSync(new URL('./package.json', import.meta.url)))
+  assert.equal(p.magpie.name, '免费搜索')
+  assert.ok(Buffer.byteLength(p.magpie.name, 'utf8') <= 80)
+  assert.match(p.magpie.summary.zh, /38|搜索|回退|网页抓取/)
+  assert.ok(Buffer.byteLength(p.magpie.summary.zh, 'utf8') <= 300)
+  assert.ok(p.magpie.summary.en)
+  assert.equal(p.version, '0.8.0')
   assert.equal(p.magpie.panels[0].slot, 'settings')
   assert.equal(p.magpie.panels[0].file, 'page/index.html')
   assert.equal(p.magpie.page, undefined)
@@ -27,6 +33,9 @@ test('Magpie 只声明 settings 面板，不注册独立插件页面', () => {
 test('工具注册、定向搜索与缓存命中', async () => {
   const { tool } = await FreeSearchPlugin({}, { enabled: ['npm'], mode: 'npm', extraTools:true })
   assert.equal(Object.keys(tool).length, 11)
+  for (const id of ['web_search','advanced_search','multi_search','platform_search','domain_search','web_fetch','research','free_search_test','cache_search','video_search','weather'])
+    assert.match(tool[id].description, /^免费搜索（Free Search）：/, id)
+  assert.match(tool.web_fetch.description, /私网/)
   assert.deepEqual(tool.web_search.args.required,['query'])
   assert.throws(()=>tool.web_search.execute({},context()),/Missing required argument: query/)
   let calls = 0
@@ -146,9 +155,22 @@ test('网页抓取拒绝回环地址，且不发起任何网络请求', async ()
 test('网页抓取拒绝文档保留地址和映射私网地址', async () => {
   const { tool }=await FreeSearchPlugin({}, {extraTools:true})
   await withFetch(async () => { throw Error('network must not be called') }, async () => {
-    for(const url of ['http://192.0.2.1/example','http://198.51.100.7/example','http://203.0.113.9/example','http://[::ffff:127.0.0.1]/'])
+    for(const url of ['http://192.0.2.1/example','http://198.51.100.7/example','http://203.0.113.9/example','http://[::ffff:127.0.0.1]/','http://[::ffff:7f00:1]/','http://[::ffff:0a00:1]/'])
       await assert.rejects(tool.web_fetch.execute({url},context()),/private|reserved|Private|local/i)
   })
+})
+
+test('网页抓取仍允许公网 IPv6 与公网 IPv4 映射地址', async () => {
+  const { tool }=await FreeSearchPlugin({}, {extraTools:true})
+  const seen=[]
+  await withFetch(async url => {
+    seen.push(String(url))
+    return new Response('<html><body>public page</body></html>',{headers:{'content-type':'text/html'}})
+  }, async () => {
+    for(const url of ['http://[2606:4700:4700::1111]/','http://[::ffff:808:808]/'])
+      assert.match(JSON.parse(await tool.web_fetch.execute({url},context())).content,/public page/)
+  })
+  assert.equal(seen.length,2)
 })
 
 test('超大响应被截断前拒绝，而不是读取后静默返回', async () => {

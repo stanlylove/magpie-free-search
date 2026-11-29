@@ -1,6 +1,6 @@
 {
   "name": "magpie-free-search-port",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Magpie 原生联网搜索插件：38 个独立引擎（20 个免密钥、18 个需密钥）与聚合搜索源，11 个可选扩展工具",
   "type": "module",
   "main": "./index.mjs",
@@ -10,8 +10,8 @@
   "license": "MIT",
   "magpie": {
     "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NCIgaGVpZ2h0PSI2NCIgdmlld0JveD0iMCAwIDY0IDY0IiByb2xlPSJpbWciIGFyaWEtbGFiZWw9IuWFjei0ueaQnOe0oiI+PHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTYiIGZpbGw9IiMxNjhhNWYiLz48Y2lyY2xlIGN4PSIyOSIgY3k9IjI5IiByPSIxMyIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjZmZmIiBzdHJva2Utd2lkdGg9IjUiLz48cGF0aCBkPSJtMzkgMzkgMTEgMTEiIHN0cm9rZT0iI2ZmZiIgc3Ryb2tlLXdpZHRoPSI1IiBzdHJva2UtbGluZWNhcD0icm91bmQiLz48cGF0aCBkPSJNNDQgMTJ2MTBNMzkgMTdoMTAiIHN0cm9rZT0iI2I3ZjhkNCIgc3Ryb2tlLXdpZHRoPSIzIiBzdHJva2UtbGluZWNhcD0icm91bmQiLz48L3N2Zz4=",
-    "name": "免费搜索 · Free Search",
-    "summary": { "zh": "多引擎免费搜索、回退、研究与网页抓取", "en": "Keyless multi-engine search, fallback, research and fetch" },
+    "name": "免费搜索",
+    "summary": { "zh": "免费搜索：38 个搜索来源、自动回退、并发合并、网页抓取、研究与天气工具；18 个需密钥来源默认关闭。", "en": "Free Search: 38 search sources, automatic fallback, merged results, page fetch, research and weather tools; 18 keyed sources stay off by default." },
     "options": { "extraTools": false },
     "panels": [{ "slot": "settings", "title": "免费搜索 · 搜索 API 设置", "titles": { "zh": "免费搜索 · 搜索 API 设置", "en": "Free Search settings" }, "file": "page/index.html" }]
   }

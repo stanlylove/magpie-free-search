@@ -55,6 +55,52 @@
   }
   const $ = id => document.getElementById(id)
   const split = s => s.split(',').map(x=>x.trim()).filter(Boolean)
+  const count = (id, value) => { const el = $(id); if (el) el.textContent = String(value) }
+  count('badge-total', ids.length + keyed.length)
+  count('badge-free', ids.length)
+  count('badge-keyed', keyed.length)
+  count('badge-tools', tools.length)
+  const status = (message, state = 'info') => {
+    const el = $('status')
+    el.textContent = message
+    el.dataset.state = message ? state : ''
+  }
+  let cleanSnapshot = ''
+  const snapshot = () => JSON.stringify({
+    mode: $('mode').value,
+    safeSearch: $('safeSearch').value,
+    fallback: $('fallback').value,
+    zhPool: $('zhPool').value,
+    enPool: $('enPool').value,
+    bingMarket: $('bingMarket').value,
+    keylessFirst: $('keylessFirst').checked,
+    maxResults: $('maxResults').value,
+    cacheMinutes: $('cacheMinutes').value,
+    cache: $('cache').checked,
+    deepseekMinScore: $('deepseekMinScore').value,
+    blockedDomains: $('blockedDomains').value,
+    multiMaxEngines: $('multiMaxEngines').value,
+    multiMinSources: $('multiMinSources').value,
+    multiMaxResults: $('multiMaxResults').value,
+    fallbackOn: [...$('fallbackOn').querySelectorAll('input:checked')].map(x => x.value),
+    engines: [...$('engines').querySelectorAll('input:checked')].map(x => x.value),
+    searxngUrl: $('searxngUrl').value,
+    tavilyBaseUrl: $('tavilyBaseUrl').value,
+    deepseekBaseUrl: $('deepseekBaseUrl').value,
+    zhipuSearchEngine: $('zhipuSearchEngine').value,
+    metasoScope: $('metasoScope').value,
+    yuanbaoMode: $('yuanbaoMode').value,
+    yuanbaoSite: $('yuanbaoSite').value,
+    deepseekSnippetMax: $('deepseekSnippetMax').value,
+    deepseekSnippetBudget: $('deepseekSnippetBudget').value,
+    extraTools: $('extraTools').checked,
+    disabledTools: [...$('tools').querySelectorAll('input:not(:checked)')].map(x => x.value),
+  })
+  const refreshDirty = () => {
+    const dirty = Boolean(cleanSnapshot) && snapshot() !== cleanSnapshot
+    $('dirty').hidden = !dirty
+    $('save').classList.toggle('has-changes', dirty)
+  }
   try {
     await magpie.ready
     const o = { ...defaults, ...(await magpie.options.get() || {}) }
@@ -75,9 +121,22 @@
       $('tools').querySelectorAll('input').forEach(el => el.checked = !disabled.has(el.value))
     }
     render(o)
-    $('reset').onclick = () => { render(defaults); $('status').textContent = '已恢复表单默认值；点击「保存设置」后才会写入 Magpie。' }
+    cleanSnapshot = snapshot()
+    status('', 'info')
+    $('content').addEventListener('input', refreshDirty)
+    $('content').addEventListener('change', refreshDirty)
+    $('reset').onclick = () => {
+      if ($('save').disabled) return
+      render(defaults)
+      refreshDirty()
+      status('已恢复表单默认值；点击「保存设置」后才会写入 Magpie。', 'info')
+    }
     $('save').onclick = async () => {
+      if ($('save').disabled) return
       $('save').disabled = true
+      $('reset').disabled = true
+      $('save').setAttribute('aria-busy', 'true')
+      status('正在保存…', 'info')
       try {
         const next = { ...o }
         for (const id of ['mode','safeSearch','bingMarket','searxngUrl','tavilyBaseUrl','deepseekBaseUrl','zhipuSearchEngine','metasoScope','yuanbaoSite']) next[id] = $(id).value.trim()
@@ -108,9 +167,21 @@
           if (!['http:','https:'].includes(endpoint.protocol) || endpoint.username || endpoint.password) throw new Error('DeepSeek 端点必须是无凭据的 http(s) 地址')
         }
         await magpie.options.set(next)
-        $('status').textContent = '已保存。请在插件列表中关闭并重新开启此插件，使工具读取新配置。'
-      } catch (error) { $('status').textContent = '保存失败：' + error.message }
-      finally { $('save').disabled = false }
+        cleanSnapshot = snapshot()
+        refreshDirty()
+        status('已保存。请在插件列表中关闭并重新开启此插件，使工具读取新配置。', 'success')
+      } catch (error) { status('保存失败：' + error.message, 'error') }
+      finally {
+        $('save').disabled = false
+        $('reset').disabled = false
+        $('save').removeAttribute('aria-busy')
+      }
     }
-  } catch (error) { $('status').textContent = '无法加载 Magpie 设置桥接：' + error.message }
+  } catch (error) {
+    status('无法加载 Magpie 设置桥接：' + error.message, 'error')
+    for (const id of ['engines', 'fallbackOn', 'tools', 'keyed']) {
+      const el = $(id)
+      if (el && !el.childElementCount) el.innerHTML = '<span class="hint">设置桥接不可用，无法加载此区域。</span>'
+    }
+  }
 })()
