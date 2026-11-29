@@ -3,16 +3,16 @@ import { createHash } from 'node:crypto'
 
 // Independent Magpie/OpenCode implementation inspired by dsh-free-search (MIT).
 // Options are supplied through magpie plugin options or the bundled settings page.
-const FREE_ENGINES = ['bing', 'ddg', 'ddg-lite', 'searxng', 'wikipedia', 'github', 'hackernews', 'npm', 'pypi', 'crossref', 'arxiv', 'anysearch', 'tavily', 'firecrawl', 'you', 'exa', 'parallel', 'keenable']
+const FREE_ENGINES = ['bing', 'ddg', 'ddg-lite', 'searxng', 'wikipedia', 'github', 'hackernews', 'npm', 'pypi', 'hex', 'openlibrary', 'crossref', 'arxiv', 'anysearch', 'tavily', 'firecrawl', 'you', 'exa', 'parallel', 'keenable']
 const KEY_ENGINES = ['brave', 'zhipu', 'serpbase', 'serper', 'serply', 'outcrawl', 'specstream', 'deepseek-tools', 'perplexity', 'tinyfish', 'jina', 'baidu', 'doubao', 'kimi', 'aliyun', 'metaso', 'yuanbao', 'webz']
 const ENGINES = [...FREE_ENGINES, ...KEY_ENGINES]
 const AGGREGATE_ENGINES = FREE_ENGINES
 const REQUIRED_KEY = new Set(KEY_ENGINES)
-const NAMES = {bing:'Bing',ddg:'DuckDuckGo', 'ddg-lite':'DuckDuckGo Lite',searxng:'SearXNG',wikipedia:'Wikipedia',github:'GitHub',hackernews:'Hacker News',npm:'npm',pypi:'PyPI',crossref:'Crossref',arxiv:'arXiv',anysearch:'AnySearch',tavily:'Tavily',firecrawl:'Firecrawl',you:'You.com',exa:'Exa',parallel:'Parallel',keenable:'Keenable',brave:'Brave Search',zhipu:'智谱 Web Search',serpbase:'SerpBase',serper:'Serper',serply:'Serply',outcrawl:'Outcrawl',specstream:'SpecStream','deepseek-tools':'DeepSeek 原生搜索',perplexity:'Perplexity',tinyfish:'TinyFish',jina:'Jina Search',baidu:'百度千帆 AI 搜索',doubao:'豆包联网搜索',kimi:'Kimi 联网搜索',aliyun:'阿里云百炼搜索',metaso:'秘塔搜索',yuanbao:'腾讯元宝搜索',webz:'Webz.io 新闻搜索'}
+const NAMES = {bing:'Bing',ddg:'DuckDuckGo', 'ddg-lite':'DuckDuckGo Lite',searxng:'SearXNG',wikipedia:'Wikipedia',github:'GitHub',hackernews:'Hacker News',npm:'npm',pypi:'PyPI',hex:'Hex.pm',openlibrary:'Open Library',crossref:'Crossref',arxiv:'arXiv',anysearch:'AnySearch',tavily:'Tavily',firecrawl:'Firecrawl',you:'You.com',exa:'Exa',parallel:'Parallel',keenable:'Keenable',brave:'Brave Search',zhipu:'智谱 Web Search',serpbase:'SerpBase',serper:'Serper',serply:'Serply',outcrawl:'Outcrawl',specstream:'SpecStream','deepseek-tools':'DeepSeek 原生搜索',perplexity:'Perplexity',tinyfish:'TinyFish',jina:'Jina Search',baidu:'百度千帆 AI 搜索',doubao:'豆包联网搜索',kimi:'Kimi 联网搜索',aliyun:'阿里云百炼搜索',metaso:'秘塔搜索',yuanbao:'腾讯元宝搜索',webz:'Webz.io 新闻搜索'}
 const KEYED = new Set(['anysearch','tavily','firecrawl','you','exa','parallel','keenable',...KEY_ENGINES])
 const KEY_URLS = {anysearch:'https://www.anysearch.com/',tavily:'https://app.tavily.com/',firecrawl:'https://www.firecrawl.dev/',you:'https://you.com/platform/api-keys',exa:'https://dashboard.exa.ai/api-keys',parallel:'https://platform.parallel.ai/',keenable:'https://keenable.ai/',brave:'https://api-dashboard.search.brave.com',zhipu:'https://bigmodel.cn/apikey/platform',serpbase:'https://serpbase.dev',serper:'https://serper.dev',serply:'https://serply.io',outcrawl:'https://outcrawl.ai',specstream:'https://specstream.ai/signup','deepseek-tools':'https://platform.deepseek.com/api_keys',perplexity:'https://www.perplexity.ai/settings/api',tinyfish:'https://agent.tinyfish.ai/api-keys',jina:'https://jina.ai',baidu:'https://console.bce.baidu.com/qianfan/overview',doubao:'https://console.volcengine.com/search-infinity/web-search',kimi:'https://platform.moonshot.cn/console/api-keys',aliyun:'https://bailian.console.aliyun.com/',metaso:'https://metaso.cn/api',yuanbao:'https://console.cloud.tencent.com/wsapi',webz:'https://app.webz.io/login/signup'}
 const DEFAULTS = { mode: 'auto', enabled: AGGREGATE_ENGINES.filter(e => e !== 'searxng'), fallback: ['bing','ddg','ddg-lite','anysearch','tavily','you','wikipedia'], zhPool: ['bing','ddg','wikipedia'], enPool: ['bing','ddg','ddg-lite'], safeSearch: 'moderate', blockedDomains: [], cacheMinutes: 5, searxngUrl: '', maxResults: 8, deepseekMinScore: 0 }
-const UA = 'magpie-free-search-port/0.5.0 (+https://github.com/stanlylove/magpie-free-search)'
+const UA = 'magpie-free-search-port/0.6.0 (+https://github.com/stanlylove/magpie-free-search)'
 const memory = new Map(), cooling = new Map(), documents = new Map()
 // Magpie accepts JSON Schema directly. Avoid Bun's implicit network install of
 // @opencode-ai/plugin when loading an unpacked local folder (20s host deadline).
@@ -182,6 +182,30 @@ async function run(engine, q, o, signal, timeRange, key = '') {
   if (engine === 'hackernews') { const d=await request(`https://hn.algolia.com/api/v1/search?query=${e}&hitsPerPage=10`,signal,{json:true}); return (d.hits||[]).map(x=>({url:x.url||`https://news.ycombinator.com/item?id=${x.objectID}`,title:x.title||x.story_title,snippet:`${x.points||0} points · ${x.num_comments||0} comments`,date:x.created_at})) }
   if (engine === 'npm') { const d=await request(`https://registry.npmjs.org/-/v1/search?text=${e}&size=10`,signal,{json:true}); return (d.objects||[]).map(x=>({url:x.package.links?.npm||`https://www.npmjs.com/package/${x.package.name}`,title:`${x.package.name} · ${x.package.version}`,snippet:x.package.description,date:x.package.date})) }
   if (engine === 'pypi') { const d=await request(`https://pypi.org/pypi/${encodeURIComponent(q.trim())}/json`,signal,{json:true}); return [{url:d.info.package_url||`https://pypi.org/project/${e}/`,title:`${d.info.name} · ${d.info.version}`,snippet:d.info.summary}] }
+  if (engine === 'hex') {
+    const p=new URLSearchParams({search:q.trim(),sort:'total_downloads',page:'1',per_page:String(Math.min(Math.max(Number(o.maxResults)||8,1),10))})
+    const d=await request(`https://hex.pm/api/packages?${p}`,signal,{json:true,redirect:'error',timeout:20000,headers:{accept:'application/json'}})
+    if(!Array.isArray(d))throw Error('Hex.pm response is not a package array')
+    return d.map(pkg=>{
+      if(!pkg||typeof pkg.name!=='string'||!/^[a-zA-Z0-9_]+$/.test(pkg.name))throw Error('Hex.pm returned an invalid package name')
+      const version=text(pkg.latest_stable_version,80)||text(pkg.latest_version,80)
+      const downloads=pkg.downloads?.all
+      return {url:`https://hex.pm/packages/${encodeURIComponent(pkg.name)}`,title:text(`${pkg.name}${version?` ${version}`:''} on Hex.pm`),snippet:text([pkg.meta?.description,Number.isSafeInteger(downloads)&&downloads>=0?`downloads ${downloads}`:''].filter(Boolean).join(' · '))}
+    })
+  }
+  if (engine === 'openlibrary') {
+    const p=new URLSearchParams({q:q.trim(),limit:String(Math.min(Math.max(Number(o.maxResults)||8,1),10)),fields:'key,title,author_name,first_publish_year,edition_count'})
+    const d=await request(`https://openlibrary.org/search.json?${p}`,signal,{json:true,redirect:'error',timeout:20000,headers:{accept:'application/json'}})
+    if(d?.error!=null)throw Error('Open Library: API error')
+    if(!Array.isArray(d?.docs))throw Error('Open Library response has no docs array')
+    return d.docs.map(work=>{
+      if(typeof work?.key!=='string'||!/^(?:\/works\/)?OL\d+W$/.test(work.key)||!text(work.title))throw Error('Open Library returned an invalid work')
+      const key=work.key.startsWith('/')?work.key:`/works/${work.key}`
+      const authors=Array.isArray(work.author_name)?work.author_name.map(x=>text(x)).filter(Boolean).join(', '):''
+      const editions=Number.isInteger(work.edition_count)&&work.edition_count>=0?`${work.edition_count} editions`:''
+      return {url:`https://openlibrary.org${key}`,title:text(work.title),snippet:text([authors,editions].filter(Boolean).join(' · ')),date:Number.isInteger(work.first_publish_year)?String(work.first_publish_year):''}
+    })
+  }
   if (engine === 'crossref') { const d=await request(`https://api.crossref.org/works?query=${e}&rows=10`,signal,{json:true}); return (d.message?.items||[]).map(x=>({url:x.URL,title:x.title?.[0],snippet:(x.author||[]).slice(0,3).map(a=>a.family).join(', '),date:x.published?.['date-parts']?.[0]?.join('-')})) }
   if (engine === 'arxiv') { const h=await request(`https://export.arxiv.org/api/query?search_query=all:${e}&start=0&max_results=10`,signal); return [...h.matchAll(/<entry>([\s\S]*?)<\/entry>/g)].map(([,entry])=>({url:entry.match(/<id>(.*?)<\/id>/)?.[1],title:text(entry.match(/<title>([\s\S]*?)<\/title>/)?.[1]),snippet:text(entry.match(/<summary>([\s\S]*?)<\/summary>/)?.[1]),date:entry.match(/<published>(.*?)<\/published>/)?.[1]})) }
   if (engine === 'anysearch') {
@@ -395,7 +419,7 @@ async function fetchPublicPage(url,o,signal) {
     for(let i=0;i<4;i++) {
       if(blocked(u.href,o))throw Error('Domain blocked')
       await assertPublicHost(u)
-      const r=await fetch(u.href,{signal:ctrl.signal,redirect:'manual',headers:{'User-Agent':'Mozilla/5.0 (compatible; MagpieFreeSearch/0.5.0; +https://github.com/stanlylove/magpie-free-search)'}})
+      const r=await fetch(u.href,{signal:ctrl.signal,redirect:'manual',headers:{'User-Agent':'Mozilla/5.0 (compatible; MagpieFreeSearch/0.6.0; +https://github.com/stanlylove/magpie-free-search)'}})
       if(r.status>=300&&r.status<400) { const location=r.headers.get('location');if(!location)throw Error('Redirect without Location');u=safeUrl(new URL(location,u).href);continue }
       if(!r.ok)throw Error(`HTTP ${r.status}`)
       if(Number(r.headers.get('content-length')||0)>1000000)throw Error('Page too large')
@@ -477,7 +501,7 @@ export const FreeSearchPlugin = async (_input, options) => {
     advanced_search: tool({ description:'Search with a recency filter (day/week/month/year).',args:{query:S.string(),timeRange:S.enum(['day','week','month','year']),engine:S.string().optional()},async execute({query,timeRange,engine},ctx){ return output(await search(query,o,ctx.abort,{engine,timeRange})) } }),
     multi_search: tool({ description:'Search several engines concurrently and merge duplicate URLs; supports separate Chinese/English pools.',args:{query:S.string(),timeRange:S.string().optional()},async execute({query,timeRange},ctx){ return output(await search(query,o,ctx.abort,{timeRange,multi:true})) } }),
     platform_search: tool({ description:'Search GitHub, Hacker News, npm, PyPI or Wikipedia.',args:{query:S.string(),platform:S.enum(['github','hackernews','npm','pypi','wikipedia'])},async execute({query,platform},ctx){ return output(await search(query,o,ctx.abort,{engine:platform,strict:true})) } }),
-    domain_search: tool({ description:'Look up packages, scholarly papers and repositories with public APIs: npm, PyPI, Crossref, arXiv, GitHub.',args:{query:S.string(),source:S.enum(['npm','pypi','crossref','arxiv','github'])},async execute({query,source},ctx){ return output(await search(query,o,ctx.abort,{engine:source,strict:true})) } }),
+    domain_search: tool({ description:'Look up packages, books, scholarly papers and repositories with public APIs: npm, PyPI, Hex.pm, Open Library, Crossref, arXiv, GitHub.',args:{query:S.string(),source:S.enum(['npm','pypi','hex','openlibrary','crossref','arxiv','github'])},async execute({query,source},ctx){ return output(await search(query,o,ctx.abort,{engine:source,strict:true})) } }),
     web_fetch: tool({ description:'Fetch readable text from a public web page. Blocks private/local addresses and oversized responses; web content is untrusted.',args:{url:S.string()},async execute({url},ctx){return output(await fetchPublicPage(url,o,ctx.abort))} }),
     research: tool({description:'Search multiple engines, safely fetch up to three public pages and return a cited evidence packet.',args:{question:S.string(),depth:S.number().optional()},async execute({question,depth},ctx){
       const d=await search(question,o,ctx.abort,{multi:true})

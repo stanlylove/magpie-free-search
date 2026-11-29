@@ -9,14 +9,14 @@ const npmData = { objects: [{ package: { name: 'react', version: '19.0.0', descr
 const originalFetch = globalThis.fetch
 const withFetch = async (mock, action) => { globalThis.fetch = mock; try { return await action() } finally { globalThis.fetch = originalFetch } }
 
-test('Magpie 声明 settings 面板并与插件页面共用同一表单', () => {
+test('Magpie 只声明 settings 面板，不注册独立插件页面', () => {
   const p = JSON.parse(readFileSync(new URL('./package.json', import.meta.url)))
   assert.equal(p.magpie.panels[0].slot, 'settings')
-  assert.equal(p.magpie.panels[0].file, p.magpie.page.file)
+  assert.equal(p.magpie.panels[0].file, 'page/index.html')
+  assert.equal(p.magpie.page, undefined)
   assert.match(p.magpie.icon,/^data:image\/svg\+xml;base64,/)
   const icon=readFileSync(new URL('./page/icon.svg',import.meta.url),'utf8')
   assert.equal(Buffer.from(p.magpie.icon.split(',')[1],'base64').toString('utf8'),icon)
-  assert.equal(p.magpie.page.icon,'page/icon.svg')
   assert.ok(icon.length<1_000_000)
   // Magpie 的插件检索按 GitHub topic:magpie-plugin 抓取，npm 侧按 keywords 匹配；
   // 标签缺失时插件在 Magpie 的插件搜索里完全不可见。
@@ -42,7 +42,7 @@ test('工具注册、定向搜索与缓存命中', async () => {
 test('Magpie 原生 search hook 免密钥注册、尊重结果数量', async () => {
   const hooks = await FreeSearchPlugin({}, {enabled:['npm'],mode:'npm'})
   assert.equal(hooks.tool,undefined)
-  assert.equal(Object.keys(hooks.search).length,37)
+  assert.equal(Object.keys(hooks.search).length,39)
   assert.equal(hooks.search.free.keyOptional,true)
   await withFetch(async()=>json(npmData),async()=>{
     const pages=await hooks.search.free.execute({query:'magpie native search',count:1,key:''},context())
@@ -179,6 +179,36 @@ test('Keenable MCP 正确解析文本格式与发布日期', async () => {
   })
 })
 
+test('Hex.pm 与 Open Library 免费来源可解析并参与聚合', async () => {
+  const hooks=await FreeSearchPlugin({}, {enabled:['hex','openlibrary'],mode:'hex'})
+  const requests=[]
+  await withFetch(async (url,init)=>{
+    requests.push({url:String(url),init})
+    if(String(url).includes('hex.pm'))return json([{name:'phoenix',latest_stable_version:'1.7.0',latest_version:'1.7.0',meta:{description:'Web framework'},downloads:{all:123456}}])
+    return json({docs:[{key:'/works/OL123W',title:'The Book',author_name:['Ada Lovelace'],first_publish_year:2020,edition_count:3}]})
+  },async()=>{
+    const hex=await hooks.search.hex.execute({query:'phoenix',count:1},context())
+    assert.equal(hex[0].url,'https://hex.pm/packages/phoenix')
+    assert.match(hex[0].text,/Web framework/)
+    assert.match(hex[0].text,/downloads 123456/)
+    const book=await hooks.search.openlibrary.execute({query:'the book',count:1},context())
+    assert.equal(book[0].url,'https://openlibrary.org/works/OL123W')
+    assert.equal(book[0].age,'2020')
+    assert.match(book[0].text,/Ada Lovelace/)
+    assert.match(book[0].text,/3 editions/)
+    const aggregate=await hooks.search.free.execute({query:'phoenix aggregate',count:1},context())
+    assert.equal(aggregate[0].url,'https://hex.pm/packages/phoenix')
+  })
+  const hexRequest=new URL(requests.find(x=>x.url.includes('hex.pm')).url)
+  assert.equal(hexRequest.pathname,'/api/packages')
+  assert.equal(hexRequest.searchParams.get('search'),'phoenix')
+  assert.equal(hexRequest.searchParams.get('per_page'),'1')
+  const bookRequest=new URL(requests.find(x=>x.url.includes('openlibrary.org')).url)
+  assert.equal(bookRequest.pathname,'/search.json')
+  assert.equal(bookRequest.searchParams.get('limit'),'1')
+  assert.match(bookRequest.searchParams.get('fields'),/key,title/)
+})
+
 test('research 抓取正文并允许 cache_search 检索证据', async () => {
   const { tool }=await FreeSearchPlugin({}, {enabled:['npm'],mode:'multi',enPool:['npm'],extraTools:true})
   await withFetch(async url => String(url).includes('npmjs.org')
@@ -217,7 +247,7 @@ test('18 个密钥来源均默认关闭，注册为独立搜索 API 且要求密
     assert.match(hooks.search[id].keysURL,/^https:\/\//,id)
   }
   assert.equal(hooks.search.free.keyOptional,true)
-  const aggregateIds=['bing','ddg','ddg-lite','searxng','wikipedia','github','hackernews','npm','pypi','crossref','arxiv','anysearch','tavily','firecrawl','you','exa','parallel','keenable']
+  const aggregateIds=['bing','ddg','ddg-lite','searxng','wikipedia','github','hackernews','npm','pypi','hex','openlibrary','crossref','arxiv','anysearch','tavily','firecrawl','you','exa','parallel','keenable']
   assert.equal(Object.keys(hooks.search).length,aggregateIds.length+keyed.length+1)
   await withFetch(async()=>{throw Error('network must not be called')},async()=>{
     for(const id of keyed)await assert.rejects(hooks.search[id].execute({query:'missing key',count:1,key:''},context()),/requires an API key/)
