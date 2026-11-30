@@ -90,33 +90,26 @@
   box-sizing: border-box;
 }
 
-html {
-  min-height: 100%;
-}
-
 body {
   margin: 0;
-  min-height: 100vh;
-  min-height: 100dvh;
   background: var(--fs-bg);
   color: var(--fs-fg);
   font: var(--fs-font) / var(--fs-line) "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
   -webkit-font-smoothing: antialiased;
 }
 
-/* Panels are sized by their content; the host may also provide a taller
-   fixed-height page. Keep the action bar at the end without forcing the
-   content into a collapsed 1fr row. */
+/* Magpie reports this page's height and clips the panel at 2400px.
+   Natural sizing prevents trailing space; the inner scroll limit keeps
+   the action bar reachable when content exceeds that host limit. */
 main {
   display: grid;
-  min-height: 100%;
-  min-height: 0;
-  grid-template-rows: 1fr auto;
+  width: 100%;
 }
 
 .content {
-  min-height: 0;
-  overflow-y: visible;
+  height: auto;
+  max-height: 2340px;
+  overflow-y: auto;
   overflow-x: hidden;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
