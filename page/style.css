@@ -35,10 +35,10 @@
   --fs-info-border: #c7dcff;
 
   /* Density tokens. */
-  --fs-gap: 12px;
-  --fs-row-gap: 8px;
-  --fs-pad: 14px;
-  --fs-control-h: 32px;
+  --fs-gap: 10px;
+  --fs-row-gap: 6px;
+  --fs-pad: 12px;
+  --fs-control-h: 30px;
   --fs-radius: 12px;
   --fs-radius-sm: 7px;
   --fs-font: 13px;
@@ -108,8 +108,7 @@ main {
 
 .content {
   height: auto;
-  max-height: 2340px;
-  overflow-y: auto;
+  overflow-y: visible;
   overflow-x: hidden;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
@@ -272,23 +271,34 @@ h1 {
   color: var(--fs-info);
 }
 
-/* 2-3 adaptive columns; one column on narrow hosts. */
+/* Masonry-like compact columns; one column on narrow hosts. */
 .grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
-  gap: var(--fs-gap);
-  align-items: start;
+  columns: 3;
+  column-gap: var(--fs-gap);
 }
 
 @media (min-width: 1100px) {
-  /* Four columns over-compress labels and inputs. */
   .grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    columns: 4;
+  }
+}
+
+@media (max-width: 900px) {
+  .grid {
+    columns: 2;
+  }
+}
+
+@media (max-width: 600px) {
+  .grid {
+    columns: 1;
   }
 }
 
 .panel {
   min-width: 0;
+  margin-bottom: var(--fs-gap);
+  break-inside: avoid;
   padding: var(--fs-pad);
   border: 1px solid var(--fs-border);
   border-radius: var(--fs-radius);
@@ -298,17 +308,11 @@ h1 {
 }
 
 .panel.wide {
-  grid-column: 1 / -1;
+  break-inside: avoid;
 }
 
 .panel.keyed-panel {
-  grid-column: span 2;
-}
-
-@media (max-width: 899px) {
-  .panel.keyed-panel {
-    grid-column: 1 / -1;
-  }
+  break-inside: avoid;
 }
 
 .panel > h2 {
