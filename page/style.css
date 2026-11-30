@@ -91,38 +91,32 @@
 }
 
 html {
-  height: 100%;
+  min-height: 100%;
 }
 
 body {
   margin: 0;
-  height: 100vh;
-  height: 100dvh;
   min-height: 100vh;
   min-height: 100dvh;
-  overflow: hidden;
   background: var(--fs-bg);
   color: var(--fs-fg);
   font: var(--fs-font) / var(--fs-line) "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
   -webkit-font-smoothing: antialiased;
 }
 
-/* The content area is the only scroll container. */
+/* Panels are sized by their content; the host may also provide a taller
+   fixed-height page. Keep the action bar at the end without forcing the
+   content into a collapsed 1fr row. */
 main {
   display: grid;
-  grid-template-rows: minmax(0, 1fr) auto;
-  height: 100vh;
-  height: 100dvh;
   min-height: 100%;
   min-height: 0;
-  max-height: 100vh;
-  max-height: 100dvh;
-  overflow: hidden;
+  grid-template-rows: 1fr auto;
 }
 
 .content {
   min-height: 0;
-  overflow-y: auto;
+  overflow-y: visible;
   overflow-x: hidden;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
