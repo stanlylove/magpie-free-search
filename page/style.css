@@ -108,7 +108,8 @@ main {
 
 .content {
   height: auto;
-  overflow-y: visible;
+  max-height: 520px;
+  overflow-y: auto;
   overflow-x: hidden;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
