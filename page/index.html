@@ -167,6 +167,16 @@
             <small class="hint">仅对 DeepSeek 原生搜索生效；自动补全 /v1/tools/search。</small>
           </div>
           <div class="row">
+            <label class="label" for="perplexityBaseUrl">Perplexity 端点</label>
+            <div class="control"><input id="perplexityBaseUrl" placeholder="留空使用官方或 Magpie 搜索 API 中的 URL"></div>
+            <small class="hint">支持 OpenAI 兼容的 chat/completions 网关；自动补全 /chat/completions，拒绝带凭据的地址。</small>
+          </div>
+          <div class="row">
+            <label class="label" for="perplexityModel">Perplexity 模型</label>
+            <div class="control"><input id="perplexityModel" placeholder="sonar"></div>
+            <small class="hint">留空使用 sonar；自定义网关可填其模型名。</small>
+          </div>
+          <div class="row">
             <label class="label" for="zhipuSearchEngine">智谱档位</label>
             <div class="control">
               <select id="zhipuSearchEngine">
@@ -240,6 +250,19 @@
           <summary>选择要注册的工具</summary>
           <div id="tools" class="checks tools"></div>
         </details>
+      </section>
+
+      <section class="panel" aria-labelledby="mcp-title">
+        <h2 id="mcp-title">扩展工具 MCP <span class="meta">自动修复</span></h2>
+        <p class="hint">启用扩展工具后，插件加载时会检查本插件自己的 Magpie Library MCP 记录；缺失时自动补回，不扫描或修改其他插件。</p>
+        <dl class="kv">
+          <dt>服务名</dt>
+          <dd><code>magpie-free-search-port</code></dd>
+          <dt>工具名</dt>
+          <dd><code>magpie-free-search-port_web_search</code> 等</dd>
+          <dt>回滚</dt>
+          <dd>修复前的 <code>library.json</code> 会保留为 <code>library.json.codex.bak</code>。</dd>
+        </dl>
       </section>
     </div>
   </div>

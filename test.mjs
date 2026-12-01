@@ -1,7 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import { FreeSearchPlugin } from './index.mjs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { ensurePluginMcp, FreeSearchPlugin } from './index.mjs'
 
 const context = () => ({ abort: new AbortController().signal })
 const json = value => new Response(JSON.stringify(value), { status: 200, headers: { 'content-type': 'application/json' } })
@@ -16,7 +18,7 @@ test('Magpie 只声明 settings 面板，不注册独立插件页面', () => {
   assert.match(p.magpie.summary.zh, /38|搜索|回退|网页抓取/)
   assert.ok(Buffer.byteLength(p.magpie.summary.zh, 'utf8') <= 300)
   assert.ok(p.magpie.summary.en)
-  assert.equal(p.version, '0.8.0')
+  assert.equal(p.version, '0.9.0')
   assert.equal(p.magpie.panels[0].slot, 'settings')
   assert.equal(p.magpie.panels[0].file, 'page/index.html')
   assert.equal(p.magpie.page, undefined)
@@ -507,7 +509,7 @@ test('DeepSeek 搜索端点规范化、摘要上限与总预算生效', async ()
   })
   await withFetch(async()=>{throw Error('network must not be called')},async()=>{
     await assert.rejects(hooks.search['deepseek-tools'].execute({query:'deepseek bad endpoint',count:1,key:'stored-key',url:'ftp://gateway.example.com'},context()),/http\(s\)/)
-    await assert.rejects(hooks.search['deepseek-tools'].execute({query:'deepseek bad credentials',count:1,key:'stored-key',url:'https://user:secret@gateway.example.com'},context()),/credential-free/)
+    await assert.rejects(hooks.search['deepseek-tools'].execute({query:'deepseek bad credentials',count:1,key:'stored-key',url:'https://user:pw@gateway.example.com'},context()),/credential-free/)
   })
 })
 
@@ -517,4 +519,92 @@ test('扩展工具可单独关闭，未勾选的工具不会注册', async () =>
   assert.equal(tool.video_search,undefined)
   assert.ok(tool.web_search)
   assert.equal(Object.keys(tool).length,9)
+})
+
+test('Crossref 对完整 DOI 做精确查询，并拒绝返回其他作品', async () => {
+  const hooks=await FreeSearchPlugin({}, {enabled:['crossref']})
+  let requested=''
+  await withFetch(async url=>{requested=String(url);return json({message:{DOI:'10.1000/xyz',title:['Exact DOI work'],issued:{'date-parts':[[2024]]}}})},async()=>{
+    const pages=await hooks.search.crossref.execute({query:'https://doi.org/10.1000/XYZ',count:1,key:''},context())
+    assert.equal(requested,'https://api.crossref.org/works/10.1000%2Fxyz')
+    assert.equal(pages[0].title,'Exact DOI work')
+    assert.equal(pages[0].age,'2024-01-01')
+  })
+  await withFetch(async()=>json({message:{DOI:'10.1000/other',title:['Wrong work']}}),async()=>{
+    await assert.rejects(hooks.search.crossref.execute({query:'10.1000/xyz',count:1,key:''},context()),/different work than requested/)
+  })
+})
+
+test('arXiv 对完整标识符使用 id_list，并校验返回论文', async () => {
+  const hooks=await FreeSearchPlugin({}, {enabled:['arxiv']})
+  const atom = id => `<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom"><entry><id>http://arxiv.org/abs/${id}</id><title>Exact arXiv paper</title><summary>abstract</summary><published>2024-01-02T00:00:00Z</published></entry></feed>`
+  let requested=''
+  await withFetch(async url=>{requested=String(url);return new Response(atom('2401.12345v2'),{status:200,headers:{'content-type':'application/atom+xml'}})},async()=>{
+    const pages=await hooks.search.arxiv.execute({query:'arXiv:2401.12345v2',count:1,key:''},context())
+    assert.match(requested,/id_list=2401\.12345v2/)
+    assert.equal(pages[0].title,'Exact arXiv paper')
+  })
+  await withFetch(async()=>new Response(atom('2401.99999'),{status:200,headers:{'content-type':'application/atom+xml'}}),async()=>{
+    await assert.rejects(hooks.search.arxiv.execute({query:'2401.12345',count:1,key:''},context()),/instead of 2401\.12345/)
+  })
+  await withFetch(async()=>new Response('<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom"></feed>',{status:200,headers:{'content-type':'application/atom+xml'}}),async()=>{
+    await assert.rejects(hooks.search.arxiv.execute({query:'2401.12345',count:1,key:''},context()),/No results/)
+  })
+})
+
+test('Perplexity 兼容端点、模型、联网参数与引用解析', async () => {
+  const hooks=await FreeSearchPlugin({}, {enabled:[],perplexityBaseUrl:'https://gateway.example.com/v1',perplexityModel:'search-preview'})
+  let requested='', body, authorization=''
+  await withFetch(async (url,init)=>{
+    requested=String(url);body=JSON.parse(init.body);authorization=init.headers.authorization
+    return json({choices:[{message:{content:'Answer with [Source](https://example.com/a).'}}],search_results:[{url:'https://example.com/a',title:'Source A',snippet:'citation snippet'}]})
+  },async()=>{
+    const pages=await hooks.search.perplexity.execute({query:'perplexity endpoint fixture',count:2,key:'perplexity-key'},context())
+    assert.equal(requested,'https://gateway.example.com/v1/chat/completions')
+    assert.equal(authorization,'Bearer perplexity-key')
+    assert.equal(body.model,'search-preview')
+    assert.deepEqual(body.web_search_options,{search_context_size:'medium'})
+    assert.equal(pages[0].url,'https://example.com/a')
+    assert.equal(pages[0].title,'Source A')
+  })
+  await withFetch(async()=>{throw Error('network must not be called')},async()=>{
+    await assert.rejects(FreeSearchPlugin({}, {enabled:[],perplexityBaseUrl:'https://user:pw@gateway.example.com'}).then(h=>h.search.perplexity.execute({query:'bad configured endpoint',count:1,key:'k'},context())),/credential-free/)
+  })
+  await withFetch(async()=>json({choices:[]}),async()=>{
+    await assert.rejects(hooks.search.perplexity.execute({query:'bad response',count:1,key:'k'},context()),/invalid response/)
+  })
+  assert.equal(hooks.search.perplexity.needURL, undefined)
+})
+
+test('域名黑名单会去掉尾部 DNS 点后匹配', async () => {
+  const hooks=await FreeSearchPlugin({}, {enabled:['crossref'],blockedDomains:['example.com']})
+  await withFetch(async()=>json({message:{items:[{URL:'https://example.com./blocked',title:['Blocked dot']}]}}),async()=>{
+    await assert.rejects(hooks.search.crossref.execute({query:'blocked trailing dot',count:1,key:''},context()),/No results/)
+  })
+})
+
+test('扩展工具启用时只补回本插件缺失的 Magpie MCP 记录', () => {
+  const dir=mkdtempSync(join(tmpdir(),'magpie-free-search-mcp-'))
+  try {
+    writeFileSync(join(dir,'gateway.json'),JSON.stringify({addr:'127.0.0.1:3425'}))
+    writeFileSync(join(dir,'library.json'),JSON.stringify({mcp:[],pluginsOffered:['magpie-free-search-port'],other:'kept'}))
+    const added=ensurePluginMcp({configDir:dir})
+    assert.equal(added.status,'added')
+    const library=JSON.parse(readFileSync(join(dir,'library.json'),'utf8'))
+    assert.equal(library.other,'kept')
+    assert.deepEqual(library.pluginsOffered,['magpie-free-search-port'])
+    assert.equal(library.mcp.length,1)
+    assert.equal(library.mcp[0].name,'magpie-free-search-port')
+    assert.equal(library.mcp[0].url,'http://127.0.0.1:3425/mcp/magpie/tools/magpie-free-search-port')
+    assert.equal(library.mcp[0].plugin,'magpie-free-search-port')
+    assert.equal(ensurePluginMcp({configDir:dir}).status,'present')
+
+    writeFileSync(join(dir,'library.json'),JSON.stringify({mcp:[],pluginsOffered:['magpie-free-search-port']}))
+    writeFileSync(join(dir,'library.json'),JSON.stringify({mcp:[{name:'magpie-free-search-port',transport:'http',url:'https://user.example/mcp'}]}))
+    assert.equal(ensurePluginMcp({configDir:dir}).status,'user-server')
+    writeFileSync(join(dir,'library.json'),'{broken')
+    assert.equal(ensurePluginMcp({configDir:dir}).status,'library-invalid')
+  } finally {
+    rmSync(dir,{recursive:true,force:true})
+  }
 })

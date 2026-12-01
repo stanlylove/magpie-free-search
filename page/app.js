@@ -42,6 +42,8 @@
     keylessFirst:false,
     searxngUrl:'',
     tavilyBaseUrl:'',
+    perplexityBaseUrl:'',
+    perplexityModel:'',
     zhipuSearchEngine:'search_std',
     metasoScope:'webpage',
     yuanbaoMode:0,
@@ -65,6 +67,17 @@
     el.textContent = message
     el.dataset.state = message ? state : ''
   }
+  const content = $('content')
+  if (content) content.addEventListener('wheel', event => {
+    if (event.ctrlKey || Math.abs(event.deltaY) < Math.abs(event.deltaX)) return
+    const max = content.scrollHeight - content.clientHeight
+    if (max <= 0) return
+    const delta = event.deltaMode === 1 ? event.deltaY * 16 : event.deltaMode === 2 ? event.deltaY * content.clientHeight : event.deltaY
+    const next = Math.max(0, Math.min(max, content.scrollTop + delta))
+    if (next === content.scrollTop) return
+    event.preventDefault()
+    content.scrollTop = next
+  }, { passive: false })
   let cleanSnapshot = ''
   const snapshot = () => JSON.stringify({
     mode: $('mode').value,
@@ -86,6 +99,8 @@
     engines: [...$('engines').querySelectorAll('input:checked')].map(x => x.value),
     searxngUrl: $('searxngUrl').value,
     tavilyBaseUrl: $('tavilyBaseUrl').value,
+    perplexityBaseUrl: $('perplexityBaseUrl').value,
+    perplexityModel: $('perplexityModel').value,
     deepseekBaseUrl: $('deepseekBaseUrl').value,
     zhipuSearchEngine: $('zhipuSearchEngine').value,
     metasoScope: $('metasoScope').value,
@@ -110,7 +125,7 @@
     $('fallbackOn').innerHTML = failureClasses.map(([id,label])=>`<label><input type="checkbox" value="${id}"><span>${label}</span></label>`).join('')
     $('tools').innerHTML = tools.map(([id,label,hint])=>`<label><input type="checkbox" value="${id}"><span><strong>${label}</strong><small class="hint">${hint}</small></span></label>`).join('')
     const render = value => {
-      for (const id of ['mode','safeSearch','cacheMinutes','maxResults','bingMarket','multiMaxEngines','multiMinSources','multiMaxResults','deepseekSnippetMax','deepseekSnippetBudget','deepseekMinScore','searxngUrl','tavilyBaseUrl','deepseekBaseUrl','zhipuSearchEngine','metasoScope','yuanbaoMode','yuanbaoSite']) $(id).value = value[id] ?? ''
+      for (const id of ['mode','safeSearch','cacheMinutes','maxResults','bingMarket','multiMaxEngines','multiMinSources','multiMaxResults','deepseekSnippetMax','deepseekSnippetBudget','deepseekMinScore','searxngUrl','tavilyBaseUrl','perplexityBaseUrl','perplexityModel','deepseekBaseUrl','zhipuSearchEngine','metasoScope','yuanbaoMode','yuanbaoSite']) $(id).value = value[id] ?? ''
       for (const id of ['zhPool','enPool','fallback','blockedDomains']) $(id).value = (value[id] || []).join(', ')
       $('cache').checked = value.cache !== false
       $('keylessFirst').checked = value.keylessFirst === true
@@ -139,7 +154,7 @@
       status('正在保存…', 'info')
       try {
         const next = { ...o }
-        for (const id of ['mode','safeSearch','bingMarket','searxngUrl','tavilyBaseUrl','deepseekBaseUrl','zhipuSearchEngine','metasoScope','yuanbaoSite']) next[id] = $(id).value.trim()
+        for (const id of ['mode','safeSearch','bingMarket','searxngUrl','tavilyBaseUrl','perplexityBaseUrl','perplexityModel','deepseekBaseUrl','zhipuSearchEngine','metasoScope','yuanbaoSite']) next[id] = $(id).value.trim()
         for (const id of ['cacheMinutes','maxResults','multiMaxEngines','multiMinSources','multiMaxResults','deepseekSnippetMax','deepseekSnippetBudget','deepseekMinScore']) next[id] = Number($(id).value)
         next.yuanbaoMode = Number($('yuanbaoMode').value)
         for (const id of ['zhPool','enPool','fallback','blockedDomains']) next[id] = split($(id).value)
@@ -161,6 +176,11 @@
           try { endpoint = new URL(next.tavilyBaseUrl) } catch { throw new Error('Tavily 端点格式无效') }
           if (!['http:','https:'].includes(endpoint.protocol) || endpoint.username || endpoint.password) throw new Error('Tavily 端点必须是无凭据的 http(s) 地址')
         }
+        if (next.perplexityBaseUrl) {
+          let endpoint
+          try { endpoint = new URL(next.perplexityBaseUrl) } catch { throw new Error('Perplexity 端点格式无效') }
+          if (!['http:','https:'].includes(endpoint.protocol) || endpoint.username || endpoint.password) throw new Error('Perplexity 端点必须是无凭据的 http(s) 地址')
+        }
         if (next.deepseekBaseUrl) {
           let endpoint
           try { endpoint = new URL(next.deepseekBaseUrl) } catch { throw new Error('DeepSeek 端点格式无效') }
@@ -169,7 +189,7 @@
         await magpie.options.set(next)
         cleanSnapshot = snapshot()
         refreshDirty()
-        status('已保存。请在插件列表中关闭并重新开启此插件，使工具读取新配置。', 'success')
+        status('已保存。请在插件列表中关闭并重新开启此插件，使工具读取新配置；启用扩展工具时会自动检查并补回本插件的 MCP 服务。', 'success')
       } catch (error) { status('保存失败：' + error.message, 'error') }
       finally {
         $('save').disabled = false
