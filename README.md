@@ -2,7 +2,9 @@
 
 在 Magpie 的系统联网搜索中使用多引擎搜索。插件通过 Magpie 原生 `search` hook 注册 **38 个独立搜索来源**和 **1 个聚合来源**，无须为 Agent 配置 MCP，也不会改写 Magpie 已有的搜索设置。
 
-当前源码版本：`0.9.0`。
+当前源码版本：`0.9.1`。
+
+最近同步的上游基线：[`DDDMUC/dsh-free-search`](https://github.com/DDDMUC/dsh-free-search) `0.9.88`（提交 `a798c4b`）。
 
 - **20 个免密钥来源**：可参与聚合、自动回退和语言池，其中 AnySearch、Tavily、Firecrawl、You.com、Exa、Parallel、Keenable 也接受可选密钥。
 - **18 个需密钥来源**：只作为独立搜索 API 提供，默认关闭，不进入聚合、回退链或语言池；未配置密钥时会在发请求前直接报错。
@@ -24,6 +26,7 @@
 - [插件名称、图标与 MCP](#插件名称图标与-mcp)
 - [安全与限制](#安全与限制)
 - [验证与排错](#验证与排错)
+- [版本与更新日志](#版本与更新日志)
 - [在 Magpie 中搜索到本插件](#在-magpie-中搜索到本插件)
 - [许可与致谢](#许可与致谢)
 
@@ -152,7 +155,7 @@ Magpie 的搜索 API 表单没有插件自定义字段槽位，因此引擎池�
 
 Webz.io 使用 Bearer Token（`WEBZ_API_TOKEN`），接口为 `GET https://api.webz.io/api/news`，`size` 上限 100，按发布时间过滤；未显式指定时间范围时默认取最近 31 天，超过 31 天需要付费的 `allowNewsHistory` 权限。密钥只经 `Authorization` 头发送，不会出现在 URL、日志或缓存键中。
 
-本版本同步了上游近期可移植的设置与搜索能力：新增 Crossref 完整 DOI 精确查询、arXiv 完整标识符查询、Perplexity 兼容端点与引用解析、域名黑名单尾部 DNS 点归一化；保留此前移植的 Open Library、Hex.pm、缓存开关、失败类别回退、Multi 并发上限与目标成功源数、Multi 结果上限、Bing 市场、Tavily / DeepSeek 自定义端点、智谱档位、秘塔范围、元宝模式与站点、DeepSeek 摘要预算、工具单独开关、Serper、Webz.io、HTML 瘦身和 DeepSeek 质量分能力。
+本版本（`0.9.1`）同步的上游基线是 `DDDMUC/dsh-free-search` `0.9.88`（提交 `a798c4b`）。本版本移植了 Crossref 完整 DOI 精确查询、arXiv 完整标识符查询、Perplexity 兼容端点与引用解析、域名黑名单尾部 DNS 点归一化；保留此前移植的 Open Library、Hex.pm、缓存开关、失败类别回退、Multi 并发上限与目标成功源数、Multi 结果上限、Bing 市场、Tavily / DeepSeek 自定义端点、智谱档位、秘塔范围、元宝模式与站点、DeepSeek 摘要预算、工具单独开关、Serper、Webz.io、HTML 瘦身和 DeepSeek 质量分能力。
 
 Multi 默认跑完整个语言池，可用 `multiMaxEngines` 设置并发上限；默认中英文搜索池各使用 3 个来源。单次搜索预算为 30 秒；HTTP 5xx 和网络瞬断会对同一引擎重试一次。遇到鉴权失败或限流时，引擎会短暂冷却，自动回退可继续尝试其他来源。缓存仅存在于当前插件进程中，可在设置页整体关闭。
 
@@ -232,6 +235,25 @@ node --test test.mjs
 4. 若 Magpie 首次准备 Bun 时卡住，检查 Magpie 插件下载源和代理连接。
 
 也可以使用 `magpie plugin options magpie-free-search-port '{"mode":"multi"}'` 修改插件选项。排查某个来源时，可启用扩展工具后运行 `free_search_test`；此诊断会产生真实外部请求。
+
+## 版本与更新日志
+
+插件版本、Git 标签和 GitHub Release 使用同一个版本号，例如 `0.9.1` 对应标签 `v0.9.1`。每次更新都会在 [CHANGELOG.md](CHANGELOG.md) 记录本插件版本、对应的上游版本与提交，以及实际移植、修复和验证内容。
+
+当前版本对应关系：
+
+| 本插件版本 | 上游基线 | 上游提交 | 说明 |
+| --- | --- | --- | --- |
+| `0.9.1` | `0.9.88` | `a798c4b` | 本轮发布：DOI / arXiv 精确查询、Perplexity 兼容端点、设置页稳定网格与滚动、MCP 自检 |
+| `0.9.0` | `0.9.88` | `a798c4b` | 未单独发布；功能并入 `0.9.1` |
+| `0.8.0` | `0.9.84` | `0550d06` | 插件显示名、工具中文说明、IPv4 映射 IPv6 私网拦截 |
+
+发布步骤：
+
+1. 更新 `package.json`、`index.mjs` 中的 User-Agent 和 README 的当前版本。
+2. 在 `CHANGELOG.md` 增加本节，写明上游版本与提交。
+3. 运行 `node --check index.mjs`、`node --check page/app.js`、`node --test test.mjs`。
+4. 提交并推送 `main`，创建与版本号一致的 `vX.Y.Z` 标签和 GitHub Release。
 
 ## 在 Magpie 中搜索到本插件
 
