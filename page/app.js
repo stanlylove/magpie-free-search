@@ -72,11 +72,10 @@
     if (event.ctrlKey || Math.abs(event.deltaY) < Math.abs(event.deltaX)) return
     const max = content.scrollHeight - content.clientHeight
     if (max <= 0) return
-    const delta = event.deltaMode === 1 ? event.deltaY * 16 : event.deltaMode === 2 ? event.deltaY * content.clientHeight : event.deltaY
-    const next = Math.max(0, Math.min(max, content.scrollTop + delta))
-    if (next === content.scrollTop) return
+    // 内层可滚动时始终接管垂直滚轮，边界处也不把滚动链交给 Magpie 设置页。
     event.preventDefault()
-    content.scrollTop = next
+    const delta = event.deltaMode === 1 ? event.deltaY * 16 : event.deltaMode === 2 ? event.deltaY * content.clientHeight : event.deltaY
+    content.scrollTop = Math.max(0, Math.min(max, content.scrollTop + delta))
   }, { passive: false })
   let cleanSnapshot = ''
   const snapshot = () => JSON.stringify({
@@ -120,10 +119,43 @@
     await magpie.ready
     const o = { ...defaults, ...(await magpie.options.get() || {}) }
     for (const id of ids) if (![...$('mode').options].some(option => option.value === id)) $('mode').add(new Option(id, id))
-    $('engines').innerHTML = ids.map(id=>`<label><input type="checkbox" value="${id}">${id}</label>`).join('')
-    $('keyed').innerHTML = keyed.map(id=>`<code>magpie-free-search-port:${id}</code>`).join(' · ')
+    $('engines').innerHTML = ids.map(id=>`<label data-filter-text="${id}"><input type="checkbox" value="${id}">${id}</label>`).join('')
+    $('keyed').innerHTML = keyed.map(id=>`<code data-filter-text="${id}">magpie-free-search-port:${id}</code>`).join('')
     $('fallbackOn').innerHTML = failureClasses.map(([id,label])=>`<label><input type="checkbox" value="${id}"><span>${label}</span></label>`).join('')
     $('tools').innerHTML = tools.map(([id,label,hint])=>`<label><input type="checkbox" value="${id}"><span><strong>${label}</strong><small class="hint">${hint}</small></span></label>`).join('')
+    const setupFilter = (inputId, clearId, countId, emptyId, boxId) => {
+      const input = $(inputId), clear = $(clearId), countEl = $(countId), empty = $(emptyId), box = $(boxId)
+      if (!input || !clear || !countEl || !empty || !box) return
+      const items = [...box.querySelectorAll('[data-filter-text]')]
+      const apply = () => {
+        const query = input.value.trim().toLowerCase()
+        let shown = 0
+        for (const item of items) {
+          const match = !query || String(item.dataset.filterText || '').toLowerCase().includes(query)
+          item.hidden = !match
+          if (match) shown++
+        }
+        clear.hidden = !query
+        countEl.textContent = query ? `显示 ${shown}/${items.length}` : ''
+        empty.hidden = !query || shown > 0
+      }
+      input.addEventListener('input', apply)
+      input.addEventListener('keydown', event => {
+        if (event.key !== 'Escape') return
+        event.preventDefault()
+        input.value = ''
+        apply()
+        input.focus()
+      })
+      clear.addEventListener('click', () => {
+        input.value = ''
+        apply()
+        input.focus()
+      })
+      apply()
+    }
+    setupFilter('engineFilter', 'engineFilterClear', 'engineFilterCount', 'engineFilterEmpty', 'engines')
+    setupFilter('keyedFilter', 'keyedFilterClear', 'keyedFilterCount', 'keyedFilterEmpty', 'keyed')
     const render = value => {
       for (const id of ['mode','safeSearch','cacheMinutes','maxResults','bingMarket','multiMaxEngines','multiMinSources','multiMaxResults','deepseekSnippetMax','deepseekSnippetBudget','deepseekMinScore','searxngUrl','tavilyBaseUrl','perplexityBaseUrl','perplexityModel','deepseekBaseUrl','zhipuSearchEngine','metasoScope','yuanbaoMode','yuanbaoSite']) $(id).value = value[id] ?? ''
       for (const id of ['zhPool','enPool','fallback','blockedDomains']) $(id).value = (value[id] || []).join(', ')

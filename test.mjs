@@ -18,7 +18,7 @@ test('Magpie 只声明 settings 面板，不注册独立插件页面', () => {
   assert.match(p.magpie.summary.zh, /38|搜索|回退|网页抓取/)
   assert.ok(Buffer.byteLength(p.magpie.summary.zh, 'utf8') <= 300)
   assert.ok(p.magpie.summary.en)
-  assert.equal(p.version, '0.9.1')
+  assert.equal(p.version, '0.9.2')
   assert.equal(p.magpie.panels[0].slot, 'settings')
   assert.equal(p.magpie.panels[0].file, 'page/index.html')
   assert.equal(p.magpie.page, undefined)
@@ -30,6 +30,24 @@ test('Magpie 只声明 settings 面板，不注册独立插件页面', () => {
   // 标签缺失时插件在 Magpie 的插件搜索里完全不可见。
   assert.ok(p.keywords.includes('magpie-plugin'))
   assert.ok(p.keywords.includes('magpie'))
+})
+
+test('设置页来源筛选只改变显示，滚轮在边界处不链到宿主', () => {
+  const html = readFileSync(new URL('./page/index.html', import.meta.url), 'utf8')
+  const js = readFileSync(new URL('./page/app.js', import.meta.url), 'utf8')
+  const css = readFileSync(new URL('./page/style.css', import.meta.url), 'utf8')
+  assert.match(html, /id="engineFilter"/)
+  assert.match(html, /id="keyedFilter"/)
+  assert.match(html, /id="engineFilterEmpty"/)
+  assert.match(html, /id="keyedFilterEmpty"/)
+  assert.match(js, /data-filter-text="\$\{id\}"/)
+  assert.match(js, /item\.hidden = !match/)
+  assert.match(js, /countEl\.textContent = query \? `显示 \$\{shown\}\/\$\{items\.length\}` : ''/)
+  assert.doesNotMatch(js, /snapshot\(\)[\s\S]{0,600}engineFilter/, 'filter must not enter saved snapshot')
+  assert.match(js, /内层可滚动时始终接管垂直滚轮/)
+  assert.match(js, /event\.preventDefault\(\)[\s\S]{0,240}content\.scrollTop = Math\.max/)
+  assert.match(css, /\[hidden\]\s*\{\s*display:\s*none !important/)
+  assert.match(css, /overscroll-behavior:\s*contain/)
 })
 
 test('工具注册、定向搜索与缓存命中', async () => {

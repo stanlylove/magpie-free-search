@@ -90,6 +90,10 @@
   box-sizing: border-box;
 }
 
+[hidden] {
+  display: none !important;
+}
+
 body {
   margin: 0;
   background: var(--fs-bg);
@@ -527,6 +531,49 @@ input[type="checkbox"] {
 
 .checks.tools .hint {
   font-size: 10px;
+}
+
+/* View-only filter for long source lists. It never changes saved state. */
+.filterbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 7px;
+}
+
+.filterbar input[type="search"] {
+  flex: 1 1 180px;
+  min-width: 120px;
+  height: 28px;
+}
+
+.filter-clear {
+  flex: none;
+  min-height: 28px;
+  padding: 0 9px;
+  border-color: var(--fs-border-strong);
+  background: transparent;
+  color: var(--fs-muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.filter-clear:hover {
+  background: var(--fs-hover);
+  color: var(--fs-fg);
+  filter: none;
+}
+
+.filter-count {
+  flex: none;
+  color: var(--fs-faint);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.filter-empty {
+  margin: 6px 0 0;
 }
 
 /* Modern checked-chip state; unsupported browsers keep the base style. */

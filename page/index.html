@@ -144,7 +144,13 @@
       <section class="panel wide" aria-labelledby="engines-title">
         <h2 id="engines-title">聚合源启用的引擎 <span class="meta">免密钥</span></h2>
         <p class="hint">只控制免密钥聚合源。需密钥来源不会出现在此列表，请在 Magpie 搜索 API 中单独添加。</p>
+        <div class="filterbar">
+          <input id="engineFilter" type="search" placeholder="按名称或 ID 筛选来源" aria-label="按名称或 ID 筛选来源" autocomplete="off" spellcheck="false">
+          <button id="engineFilterClear" class="filter-clear" type="button" hidden>清除筛选</button>
+          <span id="engineFilterCount" class="filter-count" aria-live="polite"></span>
+        </div>
         <div id="engines" class="checks"></div>
+        <p id="engineFilterEmpty" class="hint filter-empty" hidden>没有匹配的来源。筛选只影响显示，不改变启用状态。</p>
       </section>
 
       <section class="panel wide" aria-labelledby="engine-settings-title">
@@ -233,7 +239,13 @@
         <details>
           <summary>查看 18 个需密钥来源</summary>
           <p class="hint">在 Magpie 搜索 API 中单独添加，并在密钥字段填入自己的密钥。可能按次计费或只有有限免费额度；未配置密钥时不会发起请求。</p>
+          <div class="filterbar">
+            <input id="keyedFilter" type="search" placeholder="按名称或 ID 筛选来源" aria-label="按名称或 ID 筛选需密钥来源" autocomplete="off" spellcheck="false">
+            <button id="keyedFilterClear" class="filter-clear" type="button" hidden>清除筛选</button>
+            <span id="keyedFilterCount" class="filter-count" aria-live="polite"></span>
+          </div>
           <div id="keyed" class="keyed"></div>
+          <p id="keyedFilterEmpty" class="hint filter-empty" hidden>没有匹配的来源。筛选只影响显示，不改变 Magpie 搜索 API 配置。</p>
         </details>
       </section>
 
