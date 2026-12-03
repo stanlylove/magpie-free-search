@@ -15,10 +15,11 @@ test('Magpie 只声明 settings 面板，不注册独立插件页面', () => {
   const p = JSON.parse(readFileSync(new URL('./package.json', import.meta.url)))
   assert.equal(p.magpie.name, '免费搜索')
   assert.ok(Buffer.byteLength(p.magpie.name, 'utf8') <= 80)
-  assert.match(p.magpie.summary.zh, /38|搜索|回退|网页抓取/)
+  assert.match(p.magpie.summary.zh, /39/)
+  assert.match(p.magpie.summary.zh, /19/)
   assert.ok(Buffer.byteLength(p.magpie.summary.zh, 'utf8') <= 300)
   assert.ok(p.magpie.summary.en)
-  assert.equal(p.version, '0.9.2')
+  assert.equal(p.version, '0.9.3')
   assert.equal(p.magpie.panels[0].slot, 'settings')
   assert.equal(p.magpie.panels[0].file, 'page/index.html')
   assert.equal(p.magpie.page, undefined)
@@ -32,7 +33,7 @@ test('Magpie 只声明 settings 面板，不注册独立插件页面', () => {
   assert.ok(p.keywords.includes('magpie'))
 })
 
-test('设置页来源筛选只改变显示，滚轮在边界处不链到宿主', () => {
+test('设置页来源筛选只改变显示，滚轮到边界后联动外层', () => {
   const html = readFileSync(new URL('./page/index.html', import.meta.url), 'utf8')
   const js = readFileSync(new URL('./page/app.js', import.meta.url), 'utf8')
   const css = readFileSync(new URL('./page/style.css', import.meta.url), 'utf8')
@@ -44,10 +45,10 @@ test('设置页来源筛选只改变显示，滚轮在边界处不链到宿主',
   assert.match(js, /item\.hidden = !match/)
   assert.match(js, /countEl\.textContent = query \? `显示 \$\{shown\}\/\$\{items\.length\}` : ''/)
   assert.doesNotMatch(js, /snapshot\(\)[\s\S]{0,600}engineFilter/, 'filter must not enter saved snapshot')
-  assert.match(js, /内层可滚动时始终接管垂直滚轮/)
-  assert.match(js, /event\.preventDefault\(\)[\s\S]{0,240}content\.scrollTop = Math\.max/)
+  assert.match(js, /到达边界后放行默认滚动/)
+  assert.match(js, /if \(next === content\.scrollTop\) return[\s\S]{0,160}event\.preventDefault\(\)/)
   assert.match(css, /\[hidden\]\s*\{\s*display:\s*none !important/)
-  assert.match(css, /overscroll-behavior:\s*contain/)
+  assert.match(css, /overscroll-behavior:\s*auto/)
 })
 
 test('工具注册、定向搜索与缓存命中', async () => {
@@ -71,7 +72,7 @@ test('工具注册、定向搜索与缓存命中', async () => {
 test('Magpie 原生 search hook 免密钥注册、尊重结果数量', async () => {
   const hooks = await FreeSearchPlugin({}, {enabled:['npm'],mode:'npm'})
   assert.equal(hooks.tool,undefined)
-  assert.equal(Object.keys(hooks.search).length,39)
+  assert.equal(Object.keys(hooks.search).length,40)
   assert.equal(hooks.search.free.keyOptional,true)
   await withFetch(async()=>json(npmData),async()=>{
     const pages=await hooks.search.free.execute({query:'magpie native search',count:1,key:''},context())
@@ -281,9 +282,9 @@ test('Bing 结果解包跳转链接并返回真实来源', async () => {
   })
 })
 
-test('18 个密钥来源均默认关闭，注册为独立搜索 API 且要求密钥', async () => {
+test('19 个密钥来源均默认关闭，注册为独立搜索 API 且要求密钥', async () => {
   const hooks=await FreeSearchPlugin({}, {enabled:[]})
-  const keyed=['brave','zhipu','serpbase','serper','serply','outcrawl','specstream','deepseek-tools','perplexity','tinyfish','jina','baidu','doubao','kimi','aliyun','metaso','yuanbao','webz']
+  const keyed=['brave','zhipu','serpbase','serper','serply','outcrawl','specstream','tapline','deepseek-tools','perplexity','tinyfish','jina','baidu','doubao','kimi','aliyun','metaso','yuanbao','webz']
   for(const id of keyed){
     assert.equal(hooks.search[id].keyOptional,false,id)
     assert.match(hooks.search[id].keysURL,/^https:\/\//,id)
@@ -304,6 +305,7 @@ const keyedCases = [
   ['serply',()=>json({results:[{link:'https://example.com/serply',title:'Serply source',description:'serply snippet'}]}),init=>init.headers['X-Api-Key']==='stored-key'&&String(init.url).includes('q=native+fixture'),/example\.com\/serply/],
   ['outcrawl',()=>json({hits:[{url:'https://example.com/outcrawl',title:'Outcrawl source',snippet:'outcrawl snippet'}]}),init=>init.headers.authorization==='Bearer stored-key'&&JSON.parse(init.body).query==='native fixture',/example\.com\/outcrawl/],
   ['specstream',()=>json({data:{sources:[{url:'https://example.com/specstream',title:'SpecStream source',snippet:'specstream snippet',published:'2026-01-04'}]}}),init=>init.headers.authorization==='Bearer stored-key'&&String(init.url).includes('q=native+fixture'),/example\.com\/specstream/],
+  ['tapline',()=>json({results:[{url:'https://example.com/tapline',title:'Tapline source',description:'tapline snippet',published_at:'2026-01-08T00:00:00Z'}]}),init=>init.headers['X-API-Key']==='stored-key'&&String(init.url).includes('query=native+fixture'),/example\.com\/tapline/],
   ['deepseek-tools',()=>json({results:[{url:'https://example.com/deepseek',title:'DeepSeek source',summary:'deepseek summary',snippet:'deepseek snippet',date:'2026-01-05T00:00:00Z'}]}),init=>init.headers.authorization==='Bearer stored-key'&&JSON.parse(init.body).query==='native fixture',/example\.com\/deepseek/],
   ['perplexity',()=>json({citations:['https://example.com/perplexity'],choices:[{message:{content:'perplexity answer'}}]}),init=>init.headers.authorization==='Bearer stored-key'&&JSON.parse(init.body).model==='sonar',/example\.com\/perplexity/],
   ['tinyfish',()=>json({results:[{url:'https://example.com/tinyfish',title:'TinyFish source',snippet:'tinyfish snippet'}]}),init=>init.headers['X-API-Key']==='stored-key'&&String(init.url).includes('query=native+fixture'),/example\.com\/tinyfish/],
@@ -326,10 +328,24 @@ for(const [id,mock,check,urlPattern] of keyedCases){
       assert.ok(check(requestInfo),`${id} request shape`)
       assert.equal(pages.length,1,id)
       assert.match(pages[0].url,urlPattern,id)
-      assert.equal(pages[0].age.includes('2026-01'),id==='brave'||id==='zhipu'||id==='serper'||id==='specstream'||id==='deepseek-tools'||id==='webz')
+      assert.equal(pages[0].age.includes('2026-01'),id==='brave'||id==='zhipu'||id==='serper'||id==='specstream'||id==='tapline'||id==='deepseek-tools'||id==='webz')
     })
   })
 }
+
+test('Tapline 时间过滤映射为 freshness，密钥只走请求头', async () => {
+  const hooks=await FreeSearchPlugin({}, {enabled:[]})
+  let request=null
+  await withFetch(async (url,init)=>{request={url:String(url),headers:init.headers};return json({results:[{url:'https://example.com/tapline-time',title:'Tapline time',description:'snippet',published_at:'2026-01-08'}]})},async()=>{
+    const pages=await hooks.search.tapline.execute({query:'tapline time',count:1,timeRange:'week',key:'stored-key'},context())
+    assert.equal(pages[0].url,'https://example.com/tapline-time')
+  })
+  const u=new URL(request.url)
+  assert.equal(u.searchParams.get('freshness'),'past_week')
+  assert.equal(u.searchParams.get('query'),'tapline time')
+  assert.equal(request.headers['X-API-Key'],'stored-key')
+  assert.ok(!request.url.includes('stored-key'))
+})
 
 test('DeepSeek 质量分原样透传，可选最低分过滤且过滤为空时明确报错', async () => {
   const hooks=await FreeSearchPlugin({}, {enabled:[],deepseekMinScore:0})
@@ -373,12 +389,13 @@ test('Webz.io 新闻搜索：毫秒时间窗、31 天历史标记与 Bearer 鉴�
 })
 
 test('新增密钥来源不进入聚合默认池或语言池', async () => {
-  const hooks=await FreeSearchPlugin({},{enabled:['brave','npm'],mode:'multi',enPool:['brave','npm'],extraTools:true})
+  const hooks=await FreeSearchPlugin({},{enabled:['brave','tapline','npm'],mode:'multi',enPool:['brave','tapline','npm'],extraTools:true})
   const {tool}=hooks
   await withFetch(async url=>String(url).includes('npmjs.org')?json(npmData):json({web:{results:[]}}),async()=>{
     const r=JSON.parse(await tool.multi_search.execute({query:'aggregate isolation'},context()))
     assert.ok(r.engines.includes('npm'))
     assert.ok(!r.engines.includes('brave'))
+    assert.ok(!r.engines.includes('tapline'))
   })
   assert.equal(hooks.search.free.keyOptional,true)
 })

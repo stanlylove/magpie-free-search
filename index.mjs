@@ -8,7 +8,7 @@ import { join } from 'node:path'
 // Independent Magpie/OpenCode implementation inspired by dsh-free-search (MIT).
 // Options are supplied through magpie plugin options or the bundled settings page.
 const FREE_ENGINES = ['bing', 'ddg', 'ddg-lite', 'searxng', 'wikipedia', 'github', 'hackernews', 'npm', 'pypi', 'hex', 'openlibrary', 'crossref', 'arxiv', 'anysearch', 'tavily', 'firecrawl', 'you', 'exa', 'parallel', 'keenable']
-const KEY_ENGINES = ['brave', 'zhipu', 'serpbase', 'serper', 'serply', 'outcrawl', 'specstream', 'deepseek-tools', 'perplexity', 'tinyfish', 'jina', 'baidu', 'doubao', 'kimi', 'aliyun', 'metaso', 'yuanbao', 'webz']
+const KEY_ENGINES = ['brave', 'zhipu', 'serpbase', 'serper', 'serply', 'outcrawl', 'specstream', 'tapline', 'deepseek-tools', 'perplexity', 'tinyfish', 'jina', 'baidu', 'doubao', 'kimi', 'aliyun', 'metaso', 'yuanbao', 'webz']
 const ENGINES = [...FREE_ENGINES, ...KEY_ENGINES]
 const AGGREGATE_ENGINES = FREE_ENGINES
 const REQUIRED_KEY = new Set(KEY_ENGINES)
@@ -17,9 +17,9 @@ const FAILURE_CLASSES = ['quota', 'auth', 'bot-wall', 'transient', 'invalid-resp
 const TOOL_IDS = ['web_search', 'advanced_search', 'multi_search', 'platform_search', 'domain_search', 'web_fetch', 'research', 'free_search_test', 'cache_search', 'video_search', 'weather']
 const ZHIPU_ENGINES = ['search_std', 'search_pro', 'search_pro_sogou', 'search_pro_quark']
 const METASO_SCOPES = ['webpage', 'document', 'scholar']
-const NAMES = {bing:'Bing',ddg:'DuckDuckGo', 'ddg-lite':'DuckDuckGo Lite',searxng:'SearXNG',wikipedia:'Wikipedia',github:'GitHub',hackernews:'Hacker News',npm:'npm',pypi:'PyPI',hex:'Hex.pm',openlibrary:'Open Library',crossref:'Crossref',arxiv:'arXiv',anysearch:'AnySearch',tavily:'Tavily',firecrawl:'Firecrawl',you:'You.com',exa:'Exa',parallel:'Parallel',keenable:'Keenable',brave:'Brave Search',zhipu:'智谱 Web Search',serpbase:'SerpBase',serper:'Serper',serply:'Serply',outcrawl:'Outcrawl',specstream:'SpecStream','deepseek-tools':'DeepSeek 原生搜索',perplexity:'Perplexity',tinyfish:'TinyFish',jina:'Jina Search',baidu:'百度千帆 AI 搜索',doubao:'豆包联网搜索',kimi:'Kimi 联网搜索',aliyun:'阿里云百炼搜索',metaso:'秘塔搜索',yuanbao:'腾讯元宝搜索',webz:'Webz.io 新闻搜索'}
+const NAMES = {bing:'Bing',ddg:'DuckDuckGo', 'ddg-lite':'DuckDuckGo Lite',searxng:'SearXNG',wikipedia:'Wikipedia',github:'GitHub',hackernews:'Hacker News',npm:'npm',pypi:'PyPI',hex:'Hex.pm',openlibrary:'Open Library',crossref:'Crossref',arxiv:'arXiv',anysearch:'AnySearch',tavily:'Tavily',firecrawl:'Firecrawl',you:'You.com',exa:'Exa',parallel:'Parallel',keenable:'Keenable',brave:'Brave Search',zhipu:'智谱 Web Search',serpbase:'SerpBase',serper:'Serper',serply:'Serply',outcrawl:'Outcrawl',specstream:'SpecStream',tapline:'Tapline','deepseek-tools':'DeepSeek 原生搜索',perplexity:'Perplexity',tinyfish:'TinyFish',jina:'Jina Search',baidu:'百度千帆 AI 搜索',doubao:'豆包联网搜索',kimi:'Kimi 联网搜索',aliyun:'阿里云百炼搜索',metaso:'秘塔搜索',yuanbao:'腾讯元宝搜索',webz:'Webz.io 新闻搜索'}
 const KEYED = new Set(['anysearch','tavily','firecrawl','you','exa','parallel','keenable',...KEY_ENGINES])
-const KEY_URLS = {anysearch:'https://www.anysearch.com/',tavily:'https://app.tavily.com/',firecrawl:'https://www.firecrawl.dev/',you:'https://you.com/platform/api-keys',exa:'https://dashboard.exa.ai/api-keys',parallel:'https://platform.parallel.ai/',keenable:'https://keenable.ai/',brave:'https://api-dashboard.search.brave.com',zhipu:'https://bigmodel.cn/apikey/platform',serpbase:'https://serpbase.dev',serper:'https://serper.dev',serply:'https://serply.io',outcrawl:'https://outcrawl.ai',specstream:'https://specstream.ai/signup','deepseek-tools':'https://platform.deepseek.com/api_keys',perplexity:'https://www.perplexity.ai/settings/api',tinyfish:'https://agent.tinyfish.ai/api-keys',jina:'https://jina.ai',baidu:'https://console.bce.baidu.com/qianfan/overview',doubao:'https://console.volcengine.com/search-infinity/web-search',kimi:'https://platform.moonshot.cn/console/api-keys',aliyun:'https://bailian.console.aliyun.com/',metaso:'https://metaso.cn/api',yuanbao:'https://console.cloud.tencent.com/wsapi',webz:'https://app.webz.io/login/signup'}
+const KEY_URLS = {anysearch:'https://www.anysearch.com/',tavily:'https://app.tavily.com/',firecrawl:'https://www.firecrawl.dev/',you:'https://you.com/platform/api-keys',exa:'https://dashboard.exa.ai/api-keys',parallel:'https://platform.parallel.ai/',keenable:'https://keenable.ai/',brave:'https://api-dashboard.search.brave.com',zhipu:'https://bigmodel.cn/apikey/platform',serpbase:'https://serpbase.dev',serper:'https://serper.dev',serply:'https://serply.io',outcrawl:'https://outcrawl.ai',specstream:'https://specstream.ai/signup',tapline:'https://tapline.sh','deepseek-tools':'https://platform.deepseek.com/api_keys',perplexity:'https://www.perplexity.ai/settings/api',tinyfish:'https://agent.tinyfish.ai/api-keys',jina:'https://jina.ai',baidu:'https://console.bce.baidu.com/qianfan/overview',doubao:'https://console.volcengine.com/search-infinity/web-search',kimi:'https://platform.moonshot.cn/console/api-keys',aliyun:'https://bailian.console.aliyun.com/',metaso:'https://metaso.cn/api',yuanbao:'https://console.cloud.tencent.com/wsapi',webz:'https://app.webz.io/login/signup'}
 const DEFAULTS = {
   mode: 'auto',
   enabled: AGGREGATE_ENGINES.filter(e => e !== 'searxng'),
@@ -51,7 +51,7 @@ const DEFAULTS = {
   deepseekMinScore: 0,
   disabledTools: [],
 }
-const UA = 'magpie-free-search-port/0.9.2 (+https://github.com/stanlylove/magpie-free-search)'
+const UA = 'magpie-free-search-port/0.9.3 (+https://github.com/stanlylove/magpie-free-search)'
 const memory = new Map(), cooling = new Map(), documents = new Map()
 // Magpie accepts JSON Schema directly. Avoid Bun's implicit network install of
 // @opencode-ai/plugin when loading an unpacked local folder (20s host deadline).
@@ -586,6 +586,15 @@ async function run(engine, q, o, signal, timeRange, key = '') {
     const d=await request(u.href,signal,{json:true,redirect:'error',timeout:30000,headers:{authorization:`Bearer ${key}`,accept:'application/json'}})
     return (d.data?.sources||[]).map(x=>({url:x.url,title:x.title,snippet:x.snippet,date:dateOf(x.published)}))
   }
+  if (engine === 'tapline') {
+    key=requireKey(engine,key)
+    const u=new URL('https://api.tapline.sh/v1/brave-search/search')
+    u.searchParams.set('query',q.slice(0,400))
+    const freshness={day:'past_day',week:'past_week',month:'past_month',year:'past_year'}[timeRange]
+    if(freshness)u.searchParams.set('freshness',freshness)
+    const d=await request(u.href,signal,{json:true,redirect:'error',timeout:15000,headers:{accept:'application/json','X-API-Key':key}})
+    return (d.results||[]).map(x=>({url:x.url,title:x.title,snippet:x.description,date:dateOf(x.published_at)}))
+  }
   if (engine === 'deepseek-tools') {
     key=requireKey(engine,key)
     const after=sinceDate(timeRange)
@@ -716,7 +725,7 @@ async function fetchPublicPage(url,o,signal) {
     for(let i=0;i<4;i++) {
       if(blocked(u.href,o))throw Error('Domain blocked')
       await assertPublicHost(u)
-      const r=await fetch(u.href,{signal:ctrl.signal,redirect:'manual',headers:{'User-Agent':'Mozilla/5.0 (compatible; MagpieFreeSearch/0.9.2; +https://github.com/stanlylove/magpie-free-search)'}})
+      const r=await fetch(u.href,{signal:ctrl.signal,redirect:'manual',headers:{'User-Agent':'Mozilla/5.0 (compatible; MagpieFreeSearch/0.9.3; +https://github.com/stanlylove/magpie-free-search)'}})
       if(r.status>=300&&r.status<400) { const location=r.headers.get('location');if(!location)throw Error('Redirect without Location');u=safeUrl(new URL(location,u).href);continue }
       if(!r.ok)throw Error(`HTTP ${r.status}`)
       if(Number(r.headers.get('content-length')||0)>1000000)throw Error('Page too large')
@@ -860,12 +869,12 @@ export const FreeSearchPlugin = async (_input, options) => {
     keyOptional:!REQUIRED_KEY.has(id),
     ...(KEY_URLS[id]?{keysURL:KEY_URLS[id]}:{}),
     ...((id==='searxng'||id==='tavily'||id==='deepseek-tools')?{url:true}:{}),
-    async execute({query,count,key='',url=''},ctx) {
+    async execute({query,count,key='',url='',timeRange=''},ctx) {
       if(REQUIRED_KEY.has(id)&&!key)throw Error(`${NAMES[id]} requires an API key. Add it in Magpie Settings > Models > Web search > Search APIs.`)
       if(key&&!KEYED.has(id))throw Error(`${NAMES[id]} does not accept an API key`)
       const limit=Math.max(1,Math.min(20,Math.floor(Number(count)||o.maxResults)))
       const config={...o,enabled:REQUIRED_KEY.has(id)?ENGINES:[...o.enabled,id],maxResults:limit,...(id==='searxng'&&url?{searxngUrl:url}:{}),...(id==='tavily'&&url?{tavilyBaseUrl:tavilyEndpoint(url)}:{}),...(id==='deepseek-tools'&&url?{deepseekBaseUrl:deepseekEndpoint(url)}:{})}
-      const result=await one(id,query,config,ctx.abort,undefined,key)
+      const result=await one(id,query,config,ctx.abort,timeRange,key)
       return result.results.slice(0,limit).map(x=>({title:x.title,url:x.url,text:`${x.snippet}${qualitySuffix(x)}`.trim(),age:x.date||''}))
     },
   }]))

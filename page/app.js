@@ -1,7 +1,7 @@
 // 普通脚本而非 module：Magpie 的沙盒 iframe 可能具有不透明 origin，module 加载会触发 CORS。
 ;(async () => {
   const ids = ['bing','ddg','ddg-lite','searxng','wikipedia','github','hackernews','npm','pypi','hex','openlibrary','crossref','arxiv','anysearch','tavily','firecrawl','you','exa','parallel','keenable']
-  const keyed = ['brave','zhipu','serpbase','serper','serply','outcrawl','specstream','deepseek-tools','perplexity','tinyfish','jina','baidu','doubao','kimi','aliyun','metaso','yuanbao','webz']
+  const keyed = ['brave','zhipu','serpbase','serper','serply','outcrawl','specstream','tapline','deepseek-tools','perplexity','tinyfish','jina','baidu','doubao','kimi','aliyun','metaso','yuanbao','webz']
   const failureClasses = [
     ['quota','额度/预算耗尽'],
     ['auth','鉴权失败'],
@@ -72,10 +72,12 @@
     if (event.ctrlKey || Math.abs(event.deltaY) < Math.abs(event.deltaX)) return
     const max = content.scrollHeight - content.clientHeight
     if (max <= 0) return
-    // 内层可滚动时始终接管垂直滚轮，边界处也不把滚动链交给 Magpie 设置页。
-    event.preventDefault()
     const delta = event.deltaMode === 1 ? event.deltaY * 16 : event.deltaMode === 2 ? event.deltaY * content.clientHeight : event.deltaY
-    content.scrollTop = Math.max(0, Math.min(max, content.scrollTop + delta))
+    const next = Math.max(0, Math.min(max, content.scrollTop + delta))
+    // 内层还能滚动时由内层处理；到达边界后放行默认滚动，让 Magpie 设置页继续滚动。
+    if (next === content.scrollTop) return
+    event.preventDefault()
+    content.scrollTop = next
   }, { passive: false })
   let cleanSnapshot = ''
   const snapshot = () => JSON.stringify({

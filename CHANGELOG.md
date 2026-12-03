@@ -2,6 +2,34 @@
 
 本项目的插件版本、Git 标签和 GitHub Release 使用同一个版本号。每条记录同时标注本次同步的上游 `DDDMUC/dsh-free-search` 版本与提交，便于核对移植范围。
 
+## 0.9.3 — 2026-12-03
+
+上游基线：`DDDMUC/dsh-free-search` `0.9.88`（提交 `bf71ed4`）
+
+### 新增
+
+- 接入 Tapline Brave Search：`GET https://api.tapline.sh/v1/brave-search/search`，密钥只走 `X-API-Key` 请求头，结果读取 `results[]`，支持 `past_day` / `past_week` / `past_month` / `past_year` 时间过滤。
+- Tapline 作为需密钥、显式调用的独立来源，不进入默认聚合池、回退链或语言池；缺少密钥时在发请求前报错。
+- 设置页滚轮改为滚动链接：内层还能滚动时由设置页处理；到达顶部或底部后，继续滚动会联动外层 Magpie 设置页。
+- README 精简，删除“版本与更新日志”章节，版本信息保留在顶部，完整历史统一放在 `CHANGELOG.md`。
+
+### 变更
+
+- 独立来源从 38 个增加到 39 个（20 个免密钥、19 个需密钥），原生搜索入口从 39 个增加到 40 个。
+- 设置页、插件简介、README 和测试中的来源数量同步更新。
+
+### 验证
+
+- `node --check index.mjs`、`node --check page/app.js`：通过。
+- `node --test test.mjs`：64 项全部通过，0 失败。
+- 无头 Chrome：来源筛选 `ddg` 显示 `2/20`；内层到底后继续滚轮，外层 `scrollY` 从 0 变为 600；内层到顶后继续反向滚轮，外层从 1200 变为 600。
+- 未调用真实供应商接口；Tapline 测试使用 mock `fetch`。
+
+### 未移植
+
+- DSH 的外部引擎安装/卸载分组、可编辑序号的设置行、DSH 私有设置组件与对应断言。
+- DSH 外部 runner 清理逻辑；Magpie 插件没有对应的外部引擎运行时。
+
 ## 0.9.2 — 2026-12-02
 
 上游基线：`DDDMUC/dsh-free-search` `0.9.88`（提交 `06c433c`）
