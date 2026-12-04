@@ -112,14 +112,17 @@ main {
 
 .content {
   height: auto;
-  max-height: 520px;
+  padding: 18px clamp(14px, 3vw, 32px) 22px;
+}
+
+.content.scrollable {
+  max-height: 2200px;
   overflow-y: auto;
   overflow-x: hidden;
   overscroll-behavior: auto;
   scrollbar-gutter: stable;
   scrollbar-width: thin;
   scrollbar-color: var(--fs-border-strong) transparent;
-  padding: 18px clamp(14px, 3vw, 32px) 22px;
 }
 
 .content::-webkit-scrollbar {

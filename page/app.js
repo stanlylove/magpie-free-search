@@ -68,6 +68,18 @@
     el.dataset.state = message ? state : ''
   }
   const content = $('content')
+  const actions = document.querySelector('.actions')
+  let scrollRaf = 0
+  const syncScrollMode = () => {
+    if (!content) return
+    cancelAnimationFrame(scrollRaf)
+    scrollRaf = requestAnimationFrame(() => {
+      const natural = content.scrollHeight + (actions?.offsetHeight || 0)
+      const scrollable = natural > 2300
+      content.classList.toggle('scrollable', scrollable)
+      if (!scrollable) content.scrollTop = 0
+    })
+  }
   if (content) content.addEventListener('wheel', event => {
     if (event.ctrlKey || Math.abs(event.deltaY) < Math.abs(event.deltaX)) return
     const max = content.scrollHeight - content.clientHeight
@@ -140,6 +152,7 @@
         clear.hidden = !query
         countEl.textContent = query ? `显示 ${shown}/${items.length}` : ''
         empty.hidden = !query || shown > 0
+        syncScrollMode()
       }
       input.addEventListener('input', apply)
       input.addEventListener('keydown', event => {
@@ -170,6 +183,9 @@
       $('tools').querySelectorAll('input').forEach(el => el.checked = !disabled.has(el.value))
     }
     render(o)
+    syncScrollMode()
+    document.querySelectorAll('details').forEach(item => item.addEventListener('toggle', syncScrollMode))
+    window.addEventListener('resize', syncScrollMode, { passive: true })
     cleanSnapshot = snapshot()
     status('', 'info')
     $('content').addEventListener('input', refreshDirty)
