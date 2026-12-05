@@ -2,6 +2,22 @@
 
 本项目的插件版本、Git 标签和 GitHub Release 使用同一个版本号。每条记录同时标注本次同步的上游 `DDDMUC/dsh-free-search` 版本与提交，便于核对移植范围。
 
+## 0.9.5 — 2026-12-05
+
+上游基线：`DDDMUC/dsh-free-search` `0.9.99`（提交 `384cb88`）
+
+### 变更
+
+- 同步上游 0.9.99 的费用安全默认值：`keylessFirst` 默认开启。AnySearch、Tavily、Firecrawl、You.com、Exa、Parallel、Keenable 等可选密钥来源会先使用匿名档；匿名档失败后才改用 Magpie 中配置的密钥。用户仍可在设置页显式关闭。
+- 设置页首次加载和保存都按“未显式关闭即开启”处理，避免旧配置缺少该字段时静默改走计费档。
+- 核对 `0.9.95`–`0.9.99` 的其余更新：DSH 私有设置页重构、MCP 服务端、活动面板、PDF 抓取链和 DeepSeek Fetch 路径不适用于 Magpie 原生 `search` hook；DOI/arXiv 精确查询、来源筛选、Tapline 和尾部 DNS 点处理已在之前版本移植。
+
+### 验证
+
+- `node --check index.mjs`、`node --check page/app.js`：通过。
+- `node --test test.mjs`：65 项全部通过，0 失败。
+- 新增离线测试：默认先匿名档、显式关闭后优先使用密钥；全程 mock `fetch`，不产生真实供应商请求。
+
 ## 0.9.4 — 2026-12-04
 
 上游基线：`DDDMUC/dsh-free-search` `0.9.88`（提交 `bf71ed4`）

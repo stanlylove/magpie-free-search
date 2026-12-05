@@ -19,7 +19,7 @@ test('Magpie 只声明 settings 面板，不注册独立插件页面', () => {
   assert.match(p.magpie.summary.zh, /19/)
   assert.ok(Buffer.byteLength(p.magpie.summary.zh, 'utf8') <= 300)
   assert.ok(p.magpie.summary.en)
-  assert.equal(p.version, '0.9.4')
+  assert.equal(p.version, '0.9.5')
   assert.equal(p.magpie.panels[0].slot, 'settings')
   assert.equal(p.magpie.panels[0].file, 'page/index.html')
   assert.equal(p.magpie.page, undefined)
@@ -86,7 +86,7 @@ test('Magpie 原生 search hook 免密钥注册、尊重结果数量', async () 
 })
 
 test('独立原生搜索通道不依赖 MCP，并由 Magpie 管理可选密钥', async () => {
-  const hooks=await FreeSearchPlugin({}, {enabled:[]})
+  const hooks=await FreeSearchPlugin({}, {enabled:[],keylessFirst:false})
   let authorization=''
   await withFetch(async (_url,init)=>{authorization=init.headers.authorization;return json({results:[{url:'https://example.com/t',title:'Tavily result',content:'snippet'}]})},async()=>{
     const pages=await hooks.search.tavily.execute({query:'native keyed search',count:1,key:'magpie-stored-key'},context())
@@ -95,8 +95,30 @@ test('独立原生搜索通道不依赖 MCP，并由 Magpie 管理可选密钥',
   })
 })
 
+test('可选密钥来源默认先走匿名档，显式关闭后才优先使用密钥', async () => {
+  const calls=[]
+  const mock=async (_url,init)=>{calls.push(init.headers);return json({results:[{url:'https://example.com/keyless',title:'Keyless first',content:'anonymous'}]})}
+  const defaults=await FreeSearchPlugin({}, {enabled:[]})
+  await withFetch(mock,async()=>{
+    const pages=await defaults.search.tavily.execute({query:'keyless default',count:1,key:'stored-key'},context())
+    assert.equal(pages[0].title,'Keyless first')
+  })
+  assert.equal(calls.length,1)
+  assert.equal(calls[0].authorization,undefined)
+  assert.equal(calls[0]['x-tavily-access-mode'],'keyless')
+
+  calls.length=0
+  const keyFirst=await FreeSearchPlugin({}, {enabled:[],keylessFirst:false})
+  await withFetch(mock,async()=>{
+    await keyFirst.search.tavily.execute({query:'key first',count:1,key:'stored-key'},context())
+  })
+  assert.equal(calls.length,1)
+  assert.equal(calls[0].authorization,'Bearer stored-key')
+  assert.equal(calls[0]['x-tavily-access-mode'],undefined)
+})
+
 test('Magpie 独立搜索通道按密钥隔离冷却与结果缓存', async () => {
-  const hooks=await FreeSearchPlugin({}, {enabled:[]})
+  const hooks=await FreeSearchPlugin({}, {enabled:[],keylessFirst:false})
   let calls=0
   await withFetch(async (_url,init)=>{calls++;return init.headers.authorization==='Bearer rejected' ? new Response('invalid',{status:401}) : json({results:[{url:'https://example.com/ok',title:'Account result',content:'verified'}]})},async()=>{
     await assert.rejects(hooks.search.tavily.execute({query:'per-key isolate',count:1,key:'rejected'},context()),e=>e.status===401)
@@ -417,7 +439,7 @@ test('Serper 结果缺少密钥时不联网，且不进入聚合池', async () =
 })
 
 test('Tavily 自定义端点规范化，只把密钥发往该地址', async () => {
-  const hooks=await FreeSearchPlugin({}, {enabled:[]})
+  const hooks=await FreeSearchPlugin({}, {enabled:[],keylessFirst:false})
   assert.equal(hooks.search.tavily.url,true)
   let requested=''
   await withFetch(async (url,init)=>{requested=String(url);return json({results:[{url:'https://example.com/tavily-custom',title:'Custom Tavily',content:'custom snippet'}]})},async()=>{

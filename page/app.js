@@ -39,7 +39,7 @@
     multiMaxEngines:0,
     multiMinSources:1,
     multiMaxResults:20,
-    keylessFirst:false,
+    keylessFirst:true,
     searxngUrl:'',
     tavilyBaseUrl:'',
     perplexityBaseUrl:'',
@@ -175,7 +175,7 @@
       for (const id of ['mode','safeSearch','cacheMinutes','maxResults','bingMarket','multiMaxEngines','multiMinSources','multiMaxResults','deepseekSnippetMax','deepseekSnippetBudget','deepseekMinScore','searxngUrl','tavilyBaseUrl','perplexityBaseUrl','perplexityModel','deepseekBaseUrl','zhipuSearchEngine','metasoScope','yuanbaoMode','yuanbaoSite']) $(id).value = value[id] ?? ''
       for (const id of ['zhPool','enPool','fallback','blockedDomains']) $(id).value = (value[id] || []).join(', ')
       $('cache').checked = value.cache !== false
-      $('keylessFirst').checked = value.keylessFirst === true
+      $('keylessFirst').checked = value.keylessFirst !== false
       $('extraTools').checked = value.extraTools === true
       $('engines').querySelectorAll('input').forEach(el => el.checked = (value.enabled || []).includes(el.value))
       $('fallbackOn').querySelectorAll('input').forEach(el => el.checked = (value.fallbackOn || defaults.fallbackOn).includes(el.value))

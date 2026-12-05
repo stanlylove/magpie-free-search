@@ -36,7 +36,7 @@ const DEFAULTS = {
   multiMaxEngines: 0,
   multiMinSources: 1,
   multiMaxResults: 20,
-  keylessFirst: false,
+  keylessFirst: true,
   searxngUrl: '',
   tavilyBaseUrl: '',
   perplexityBaseUrl: '',
@@ -51,7 +51,7 @@ const DEFAULTS = {
   deepseekMinScore: 0,
   disabledTools: [],
 }
-const UA = 'magpie-free-search-port/0.9.4 (+https://github.com/stanlylove/magpie-free-search)'
+const UA = 'magpie-free-search-port/0.9.5 (+https://github.com/stanlylove/magpie-free-search)'
 const memory = new Map(), cooling = new Map(), documents = new Map()
 // Magpie accepts JSON Schema directly. Avoid Bun's implicit network install of
 // @opencode-ai/plugin when loading an unpacked local folder (20s host deadline).
@@ -89,7 +89,7 @@ function cfg(options) {
   o.multiMaxEngines = Math.max(0, Math.min(20, Math.floor(Number(o.multiMaxEngines) || 0)))
   o.multiMinSources = Math.max(1, Math.min(10, Math.floor(Number(o.multiMinSources) || 1)))
   o.multiMaxResults = Math.max(1, Math.min(100, Math.floor(Number(o.multiMaxResults) || 20)))
-  o.keylessFirst = o.keylessFirst === true
+  o.keylessFirst = o.keylessFirst !== false
   o.deepseekMinScore = Math.max(0, Math.min(3, Number(o.deepseekMinScore) || 0))
   o.bingMarket = /^[a-z]{2}-[A-Z]{2}$/.test(String(o.bingMarket || '').trim()) ? String(o.bingMarket).trim() : ''
   o.tavilyBaseUrl = String(o.tavilyBaseUrl || '').trim()
@@ -725,7 +725,7 @@ async function fetchPublicPage(url,o,signal) {
     for(let i=0;i<4;i++) {
       if(blocked(u.href,o))throw Error('Domain blocked')
       await assertPublicHost(u)
-      const r=await fetch(u.href,{signal:ctrl.signal,redirect:'manual',headers:{'User-Agent':'Mozilla/5.0 (compatible; MagpieFreeSearch/0.9.4; +https://github.com/stanlylove/magpie-free-search)'}})
+      const r=await fetch(u.href,{signal:ctrl.signal,redirect:'manual',headers:{'User-Agent':'Mozilla/5.0 (compatible; MagpieFreeSearch/0.9.5; +https://github.com/stanlylove/magpie-free-search)'}})
       if(r.status>=300&&r.status<400) { const location=r.headers.get('location');if(!location)throw Error('Redirect without Location');u=safeUrl(new URL(location,u).href);continue }
       if(!r.ok)throw Error(`HTTP ${r.status}`)
       if(Number(r.headers.get('content-length')||0)>1000000)throw Error('Page too large')
