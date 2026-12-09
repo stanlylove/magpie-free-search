@@ -19,7 +19,7 @@ test('Magpie 只声明 settings 面板，不注册独立插件页面', () => {
   assert.match(p.magpie.summary.zh, /19/)
   assert.ok(Buffer.byteLength(p.magpie.summary.zh, 'utf8') <= 300)
   assert.ok(p.magpie.summary.en)
-  assert.equal(p.version, '0.9.6')
+  assert.equal(p.version, '0.9.7')
   assert.equal(p.magpie.panels[0].slot, 'settings')
   assert.equal(p.magpie.panels[0].file, 'page/index.html')
   assert.equal(p.magpie.page, undefined)
@@ -202,6 +202,14 @@ test('网页抓取拒绝文档保留地址和映射私网地址', async () => {
   const { tool }=await FreeSearchPlugin({}, {extraTools:true})
   await withFetch(async () => { throw Error('network must not be called') }, async () => {
     for(const url of ['http://192.0.2.1/example','http://198.51.100.7/example','http://203.0.113.9/example','http://[::ffff:127.0.0.1]/','http://[::ffff:7f00:1]/','http://[::ffff:0a00:1]/'])
+      await assert.rejects(tool.web_fetch.execute({url},context()),/private|reserved|Private|local/i)
+  })
+})
+
+test('网页抓取拒绝 NAT64、6to4 与 Teredo 过渡地址', async () => {
+  const { tool }=await FreeSearchPlugin({}, {extraTools:true})
+  await withFetch(async () => { throw Error('network must not be called') }, async () => {
+    for(const url of ['http://[64:ff9b::a9fe:a9fe]/','http://[64:ff9b::808:808]/','http://[64:ff9b:1::1]/','http://[2002:7f00:1::]/','http://[2001::1]/'])
       await assert.rejects(tool.web_fetch.execute({url},context()),/private|reserved|Private|local/i)
   })
 })

@@ -51,7 +51,7 @@ const DEFAULTS = {
   deepseekMinScore: 0,
   disabledTools: [],
 }
-const UA = 'magpie-free-search-port/0.9.6 (+https://github.com/stanlylove/magpie-free-search)'
+const UA = 'magpie-free-search-port/0.9.7 (+https://github.com/stanlylove/magpie-free-search)'
 const memory = new Map(), cooling = new Map(), documents = new Map()
 // Magpie accepts JSON Schema directly. Avoid Bun's implicit network install of
 // @opencode-ai/plugin when loading an unpacked local folder (20s host deadline).
@@ -146,7 +146,7 @@ function privateIpv6(w) {
   if (a === 0x2001 && (b < 0x0200 || b === 0x0db8)) return true
   if (a === 0x2002 || a === 0x0100 && b === 0 && c === 0 && d === 0) return true
   if (a === 0x3fff && (b & 0xf000) === 0) return true
-  if (a === 0x0064 && b === 0xff9b) return c === 1 || c === 0 && privateIpv4(ipv4FromWords(w))
+  if (a === 0x0064 && b === 0xff9b) return true
   if (a === 0 && b === 0 && c === 0 && d === 0 && e === 0 && f === 0xffff) return privateIpv4(ipv4FromWords(w))
   if (a === 0 && b === 0 && c === 0 && d === 0 && e === 0 && f === 0) return true
   return false
@@ -725,7 +725,7 @@ async function fetchPublicPage(url,o,signal) {
     for(let i=0;i<4;i++) {
       if(blocked(u.href,o))throw Error('Domain blocked')
       await assertPublicHost(u)
-      const r=await fetch(u.href,{signal:ctrl.signal,redirect:'manual',headers:{'User-Agent':'Mozilla/5.0 (compatible; MagpieFreeSearch/0.9.6; +https://github.com/stanlylove/magpie-free-search)'}})
+      const r=await fetch(u.href,{signal:ctrl.signal,redirect:'manual',headers:{'User-Agent':'Mozilla/5.0 (compatible; MagpieFreeSearch/0.9.7; +https://github.com/stanlylove/magpie-free-search)'}})
       if(r.status>=300&&r.status<400) { const location=r.headers.get('location');if(!location)throw Error('Redirect without Location');u=safeUrl(new URL(location,u).href);continue }
       if(!r.ok)throw Error(`HTTP ${r.status}`)
       if(Number(r.headers.get('content-length')||0)>1000000)throw Error('Page too large')
