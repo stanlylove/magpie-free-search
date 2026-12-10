@@ -19,7 +19,7 @@ test('Magpie 只声明 settings 面板，不注册独立插件页面', () => {
   assert.match(p.magpie.summary.zh, /19/)
   assert.ok(Buffer.byteLength(p.magpie.summary.zh, 'utf8') <= 300)
   assert.ok(p.magpie.summary.en)
-  assert.equal(p.version, '0.9.7')
+  assert.equal(p.version, '0.9.8')
   assert.equal(p.magpie.panels[0].slot, 'settings')
   assert.equal(p.magpie.panels[0].file, 'page/index.html')
   assert.equal(p.magpie.page, undefined)
@@ -77,8 +77,11 @@ test('Magpie 原生 search hook 免密钥注册、尊重结果数量', async () 
   assert.equal(hooks.tool,undefined)
   assert.equal(Object.keys(hooks.search).length,40)
   assert.equal(hooks.search.free.keyOptional,true)
-  await withFetch(async()=>json(npmData),async()=>{
+  let calls = 0
+  await withFetch(async()=>{ calls++; return json(npmData) },async()=>{
     const pages=await hooks.search.free.execute({query:'magpie native search',count:1,key:''},context())
+    assert.deepEqual(await hooks.search.free.execute({query:'magpie native search',count:1,key:''},context()), pages)
+    assert.equal(calls,1)
     assert.equal(pages.length,1)
     assert.equal(pages[0].title,'react · 19.0.0')
     assert.equal(pages[0].text,'UI library')
