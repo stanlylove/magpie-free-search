@@ -19,7 +19,7 @@ test('Magpie 只声明 settings 面板，不注册独立插件页面', () => {
   assert.match(p.magpie.summary.zh, /19/)
   assert.ok(Buffer.byteLength(p.magpie.summary.zh, 'utf8') <= 300)
   assert.ok(p.magpie.summary.en)
-  assert.equal(p.version, '0.9.9')
+  assert.equal(p.version, '0.9.10')
   assert.equal(p.magpie.panels[0].slot, 'settings')
   assert.equal(p.magpie.panels[0].file, 'page/index.html')
   assert.equal(p.magpie.page, undefined)
@@ -494,6 +494,17 @@ test('抓取正文抽取默认关闭，开启后剔除导航、侧栏与页脚',
     assert.ok(!r.content.includes('NAV_LINK_TEXT'))
     assert.ok(!r.content.includes('SIDEBAR_TEXT'))
     assert.ok(!r.content.includes('FOOTER_TEXT'))
+  })
+})
+
+test('代码块里的内联标注标签保留标识符，正文内的悬浮按钮仍然整块删除', async () => {
+  const page='<html><body><div class="toolbar"><button>TOOLBAR_BUTTON</button></div><article><p>'+'ARTICLE_TEXT '.repeat(40)+'</p><pre><code>const <span> {</span><button class="twoslash-hover">createServer</button><span> }</span> = require(&#x27;node:http&#x27;)<span>;</span></code></pre></article></body></html>'
+  const hooks=await FreeSearchPlugin({},{enabled:['npm'],mode:'npm',extraTools:true,extract:'simple'})
+  await withFetch(async()=>new Response(page,{status:200,headers:{'content-type':'text/html'}}),async()=>{
+    const r=JSON.parse(await hooks.tool.web_fetch.execute({url:'https://93.184.216.34/code'},context()))
+    assert.match(r.content,/createServer/)
+    assert.match(r.content,/ARTICLE_TEXT/)
+    assert.ok(!r.content.includes('TOOLBAR_BUTTON'))
   })
 })
 

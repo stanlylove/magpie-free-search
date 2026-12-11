@@ -52,7 +52,7 @@ const DEFAULTS = {
   deepseekMinScore: 0,
   disabledTools: [],
 }
-const UA = 'magpie-free-search-port/0.9.9 (+https://github.com/stanlylove/magpie-free-search)'
+const UA = 'magpie-free-search-port/0.9.10 (+https://github.com/stanlylove/magpie-free-search)'
 const memory = new Map(), cooling = new Map(), documents = new Map()
 // Magpie accepts JSON Schema directly. Avoid Bun's implicit network install of
 // @opencode-ai/plugin when loading an unpacked local folder (20s host deadline).
@@ -352,6 +352,7 @@ const EXTRACT_MIN_CHARS = 300
 const EXTRACT_NOISE = ['nav','navbar','navigation','menu','sidebar','side-bar','footer','comment','comments','related','share','social','advert','advertisement','ads','ad','banner','cookie','popup','modal','breadcrumb','pagination','pager','recommend','recommended','rank','toolbar','subscribe','newsletter','promo','sponsor','masthead','topbar','site-header','site-footer','post-nav','entry-meta','disqus','outbrain','taboola']
 const EXTRACT_SHORT_PREFIX = new Set(['nav','ad','ads','menu','tag'])
 const EXTRACT_DROP_TAGS = new Set(['script','style','noscript','template','svg','iframe','canvas','object','embed','nav','aside','footer','form','button','select','textarea','dialog','video','audio','map','picture','source','track'])
+const EXTRACT_CODE_INLINE_TAGS = new Set(['button','select','label','textarea','dialog'])
 const EXTRACT_VOID_TAGS = new Set(['area','base','br','col','embed','hr','img','input','link','meta','param','source','track','wbr'])
 const EXTRACT_RAW_TAGS = new Set(['script','style','noscript','textarea'])
 function extractNoiseToken(token) {
@@ -425,14 +426,22 @@ function extractText(node) {
 function extractPlain(value) {
   return String(value).replace(/<[^>]*>/g, ' ').replace(/&[a-z#0-9]+;/gi, ' ').replace(/\s+/g, ' ').trim()
 }
-function extractPrune(node, bodyText) {
+function extractPrune(node, bodyText, inCode = false) {
   const kept = []
   for (const child of node.children) {
     if (child.text !== undefined) { kept.push(child); continue }
-    if (EXTRACT_DROP_TAGS.has(child.tag)) continue
+    if (EXTRACT_DROP_TAGS.has(child.tag)) {
+      // Inside <pre>/<code> these interactives are syntax-annotation wrappers
+      // (twoslash, MDN): dropping the tag must not drop the identifier it carries.
+      if (inCode && EXTRACT_CODE_INLINE_TAGS.has(child.tag)) {
+        const raw = extractText(child)
+        if (raw !== '') kept.push({ text: raw })
+      }
+      continue
+    }
     // A noise-looking wrapper that holds most of the page is the page itself.
     if (extractNoiseAttrs(child.attrs) && extractPlain(extractText(child)).length < bodyText * 0.5) continue
-    extractPrune(child, bodyText)
+    extractPrune(child, bodyText, inCode || child.tag === 'pre' || child.tag === 'code')
     kept.push(child)
   }
   node.children = kept
@@ -871,7 +880,7 @@ async function fetchPublicPage(url,o,signal) {
     for(let i=0;i<4;i++) {
       if(blocked(u.href,o))throw Error('Domain blocked')
       await assertPublicHost(u)
-      const r=await fetch(u.href,{signal:ctrl.signal,redirect:'manual',headers:{'User-Agent':'Mozilla/5.0 (compatible; MagpieFreeSearch/0.9.9; +https://github.com/stanlylove/magpie-free-search)'}})
+      const r=await fetch(u.href,{signal:ctrl.signal,redirect:'manual',headers:{'User-Agent':'Mozilla/5.0 (compatible; MagpieFreeSearch/0.9.10; +https://github.com/stanlylove/magpie-free-search)'}})
       if(r.status>=300&&r.status<400) { const location=r.headers.get('location');if(!location)throw Error('Redirect without Location');u=safeUrl(new URL(location,u).href);continue }
       if(!r.ok)throw Error(`HTTP ${r.status}`)
       if(Number(r.headers.get('content-length')||0)>1000000)throw Error('Page too large')

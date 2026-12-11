@@ -2,6 +2,22 @@
 
 本项目的插件版本、Git 标签和 GitHub Release 使用同一个版本号。每条记录同时标注本次同步的上游 `DDDMUC/dsh-free-search` 版本与提交，便于核对移植范围。
 
+## 0.9.10 — 2026-12-11
+
+上游基线：`DDDMUC/dsh-free-search` `1.0.7`（提交 `00e826c`；本轮为验证 `0.9.9` 后发现的问题修复，上游未再更新）
+
+### 修复
+
+- 正文抽取会整块删除 `<button>`，而 MDN、TypeScript twoslash 一类文档用内联 `<button class="twoslash-hover">` 包住代码标识符，导致代码块里 `createServer`、`hostname`、`port` 这类标识符整段消失，只剩 `const { } = ( ' node:http ' )`。
+- 现在在 `<pre>` / `<code>` 内部遇到 `button`、`select`、`label`、`textarea`、`dialog` 时只删除标签、保留其文字；代码块之外的同类标签仍然整块删除。该行为是对上游 `#204` 的修正，上游同样存在此问题。
+
+### 验证
+
+- `node --check index.mjs`、`node --check page/app.js`：通过。
+- `node --test test.mjs`：70 项全部通过，0 失败；新增「代码块内联标注保留标识符、正文悬浮按钮仍删除」用例。
+- 真实页面抽查：`https://nodejs.org/en/about` 开启抽取后 5961 → 4561 字符，导航与页脚被剔除，`const { createServer } = require('node:http'); const hostname = ...` 代码块完整保留。
+- Magpie 宿主实测：设置页勾选「抓取时提取正文」保存后 `plugins.json` 写入 `extract: simple` 并即时生效，调用宿主 `web_fetch` 工具同一页面返回抽取后的正文；取消勾选保存后回到完整正文，其余设置未被改动。
+
 ## 0.9.9 — 2026-12-11
 
 上游基线：`DDDMUC/dsh-free-search` `1.0.7`（提交 `00e826c`）
