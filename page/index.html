@@ -104,6 +104,13 @@
             <small class="hint">关闭后忽略缓存时长，每次搜索都请求来源。</small>
           </span>
         </label>
+        <label class="row switch">
+          <input id="extract" type="checkbox">
+          <span class="label">
+            <strong>抓取时提取正文</strong>
+            <small class="hint">web_fetch / research 抓取后剔除导航、侧栏、页脚与评论区；抽取失败自动回退原内容。</small>
+          </span>
+        </label>
         <div class="row">
           <label class="label" for="deepseekMinScore">DeepSeek 质量分</label>
           <div class="control"><input id="deepseekMinScore" type="number" min="0" max="3" step="0.1"></div>

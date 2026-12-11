@@ -35,6 +35,7 @@
     blockedDomains:[],
     cache:true,
     cacheMinutes:5,
+    extract:'off',
     maxResults:8,
     multiMaxEngines:0,
     multiMinSources:1,
@@ -103,6 +104,7 @@
     maxResults: $('maxResults').value,
     cacheMinutes: $('cacheMinutes').value,
     cache: $('cache').checked,
+    extract: $('extract').checked ? 'simple' : 'off',
     deepseekMinScore: $('deepseekMinScore').value,
     blockedDomains: $('blockedDomains').value,
     multiMaxEngines: $('multiMaxEngines').value,
@@ -175,6 +177,7 @@
       for (const id of ['mode','safeSearch','cacheMinutes','maxResults','bingMarket','multiMaxEngines','multiMinSources','multiMaxResults','deepseekSnippetMax','deepseekSnippetBudget','deepseekMinScore','searxngUrl','tavilyBaseUrl','perplexityBaseUrl','perplexityModel','deepseekBaseUrl','zhipuSearchEngine','metasoScope','yuanbaoMode','yuanbaoSite']) $(id).value = value[id] ?? ''
       for (const id of ['zhPool','enPool','fallback','blockedDomains']) $(id).value = (value[id] || []).join(', ')
       $('cache').checked = value.cache !== false
+      $('extract').checked = value.extract === 'simple'
       $('keylessFirst').checked = value.keylessFirst !== false
       $('extraTools').checked = value.extraTools === true
       $('engines').querySelectorAll('input').forEach(el => el.checked = (value.enabled || []).includes(el.value))
@@ -209,6 +212,7 @@
         next.yuanbaoMode = Number($('yuanbaoMode').value)
         for (const id of ['zhPool','enPool','fallback','blockedDomains']) next[id] = split($(id).value)
         next.cache = $('cache').checked
+        next.extract = $('extract').checked ? 'simple' : 'off'
         next.keylessFirst = $('keylessFirst').checked
         next.extraTools = $('extraTools').checked
         next.enabled = [...$('engines').querySelectorAll('input:checked')].map(x=>x.value)

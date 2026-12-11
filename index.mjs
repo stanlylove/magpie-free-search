@@ -32,6 +32,7 @@ const DEFAULTS = {
   blockedDomains: [],
   cache: true,
   cacheMinutes: 5,
+  extract: 'off',
   maxResults: 8,
   multiMaxEngines: 0,
   multiMinSources: 1,
@@ -51,7 +52,7 @@ const DEFAULTS = {
   deepseekMinScore: 0,
   disabledTools: [],
 }
-const UA = 'magpie-free-search-port/0.9.8 (+https://github.com/stanlylove/magpie-free-search)'
+const UA = 'magpie-free-search-port/0.9.9 (+https://github.com/stanlylove/magpie-free-search)'
 const memory = new Map(), cooling = new Map(), documents = new Map()
 // Magpie accepts JSON Schema directly. Avoid Bun's implicit network install of
 // @opencode-ai/plugin when loading an unpacked local folder (20s host deadline).
@@ -90,6 +91,7 @@ function cfg(options) {
   o.multiMinSources = Math.max(1, Math.min(10, Math.floor(Number(o.multiMinSources) || 1)))
   o.multiMaxResults = Math.max(1, Math.min(100, Math.floor(Number(o.multiMaxResults) || 20)))
   o.keylessFirst = o.keylessFirst !== false
+  o.extract = o.extract === 'simple' ? 'simple' : 'off'
   o.deepseekMinScore = Math.max(0, Math.min(3, Number(o.deepseekMinScore) || 0))
   o.bingMarket = /^[a-z]{2}-[A-Z]{2}$/.test(String(o.bingMarket || '').trim()) ? String(o.bingMarket).trim() : ''
   o.tavilyBaseUrl = String(o.tavilyBaseUrl || '').trim()
@@ -341,6 +343,148 @@ function slimHtml(html) {
     .replace(/<noscript\b[^>]*>[\s\S]*?<\/noscript>/gi, '')
     .replace(/<template\b[^>]*>[\s\S]*?<\/template>/gi, '')
     .replace(/(src|href)\s*=\s*(["\'])data:[^"\']{512,}\2/gi, '$1=""')
+}
+// Optional main-content extraction (upstream #204). Runs after slimHtml() and is
+// meant to drop nav/sidebar/footer/comment blocks. A stack parser is used instead of
+// regexes: `<div class="nav"><div>…` would otherwise lose half a node and leave a
+// dangling tag. Every failure path returns null so the caller keeps the slim HTML.
+const EXTRACT_MIN_CHARS = 300
+const EXTRACT_NOISE = ['nav','navbar','navigation','menu','sidebar','side-bar','footer','comment','comments','related','share','social','advert','advertisement','ads','ad','banner','cookie','popup','modal','breadcrumb','pagination','pager','recommend','recommended','rank','toolbar','subscribe','newsletter','promo','sponsor','masthead','topbar','site-header','site-footer','post-nav','entry-meta','disqus','outbrain','taboola']
+const EXTRACT_SHORT_PREFIX = new Set(['nav','ad','ads','menu','tag'])
+const EXTRACT_DROP_TAGS = new Set(['script','style','noscript','template','svg','iframe','canvas','object','embed','nav','aside','footer','form','button','select','textarea','dialog','video','audio','map','picture','source','track'])
+const EXTRACT_VOID_TAGS = new Set(['area','base','br','col','embed','hr','img','input','link','meta','param','source','track','wbr'])
+const EXTRACT_RAW_TAGS = new Set(['script','style','noscript','textarea'])
+function extractNoiseToken(token) {
+  if (EXTRACT_NOISE.includes(token)) return true
+  for (const word of EXTRACT_NOISE) {
+    if (word.length < 4 && !EXTRACT_SHORT_PREFIX.has(word)) continue
+    if (token.startsWith(`${word}-`) || token.endsWith(`-${word}`)) return true
+  }
+  return false
+}
+function extractNoiseAttrs(attrs) {
+  const classId = `${attrs.class ?? ''} ${attrs.id ?? ''}`.toLowerCase()
+  if (classId.trim() === '') return false
+  return classId.split(/[^a-z0-9-]+/).filter(Boolean).some(extractNoiseToken)
+}
+function extractAttrs(raw) {
+  const attrs = {}
+  const re = /([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*(?:=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g
+  let m
+  while ((m = re.exec(raw))) attrs[m[1].toLowerCase()] = m[2] ?? m[3] ?? m[4] ?? true
+  return attrs
+}
+function extractParse(html) {
+  const root = { tag: '#root', attrs: {}, rawOpen: '', children: [] }
+  const stack = [root]
+  const top = () => stack[stack.length - 1]
+  const pushText = value => { if (value !== '') top().children.push({ text: value }) }
+  const lower = html.toLowerCase()
+  let i = 0
+  while (i < html.length) {
+    const lt = html.indexOf('<', i)
+    if (lt < 0) { pushText(html.slice(i)); break }
+    if (lt > i) pushText(html.slice(i, lt))
+    if (html.startsWith('<!--', lt)) { const end = html.indexOf('-->', lt + 4); i = end < 0 ? html.length : end + 3; continue }
+    if (html[lt + 1] === '!' || html[lt + 1] === '?') { const end = html.indexOf('>', lt); i = end < 0 ? html.length : end + 1; continue }
+    const gt = html.indexOf('>', lt)
+    if (gt < 0) { pushText(html.slice(lt)); break }
+    const raw = html.slice(lt, gt + 1), inner = html.slice(lt + 1, gt)
+    if (inner.startsWith('/')) {
+      const name = inner.slice(1).trim().toLowerCase()
+      i = gt + 1
+      for (let k = stack.length - 1; k > 0; k -= 1) if (stack[k].tag === name) { stack.length = k; break }
+      continue
+    }
+    const selfClosing = inner.endsWith('/')
+    const nameMatch = inner.match(/^([a-zA-Z][-a-zA-Z0-9:_]*)/)
+    if (!nameMatch) { pushText(raw); i = gt + 1; continue }
+    const tag = nameMatch[1].toLowerCase()
+    const node = { tag, attrs: extractAttrs(inner.slice(nameMatch[0].length).replace(/\/\s*$/, '')), rawOpen: raw, children: [] }
+    top().children.push(node)
+    i = gt + 1
+    if (EXTRACT_VOID_TAGS.has(tag) || selfClosing) continue
+    if (EXTRACT_RAW_TAGS.has(tag)) {
+      const close = lower.indexOf(`</${tag}`, i)
+      const end = close < 0 ? html.length : close
+      if (end > i) node.children.push({ text: html.slice(i, end) })
+      i = end
+      if (close >= 0) { const closeGt = html.indexOf('>', close); i = closeGt < 0 ? html.length : closeGt + 1 }
+      continue
+    }
+    stack.push(node)
+  }
+  return root
+}
+function extractText(node) {
+  if (node.text !== undefined) return node.text
+  let out = ''
+  for (const child of node.children) out += extractText(child)
+  return out
+}
+function extractPlain(value) {
+  return String(value).replace(/<[^>]*>/g, ' ').replace(/&[a-z#0-9]+;/gi, ' ').replace(/\s+/g, ' ').trim()
+}
+function extractPrune(node, bodyText) {
+  const kept = []
+  for (const child of node.children) {
+    if (child.text !== undefined) { kept.push(child); continue }
+    if (EXTRACT_DROP_TAGS.has(child.tag)) continue
+    // A noise-looking wrapper that holds most of the page is the page itself.
+    if (extractNoiseAttrs(child.attrs) && extractPlain(extractText(child)).length < bodyText * 0.5) continue
+    extractPrune(child, bodyText)
+    kept.push(child)
+  }
+  node.children = kept
+  return kept
+}
+function extractSerialize(node) {
+  if (node.text !== undefined) return node.text
+  const children = node.children.map(extractSerialize).join('')
+  if (node.tag === '#root') return children
+  if (EXTRACT_VOID_TAGS.has(node.tag)) return node.rawOpen
+  return `${node.rawOpen}${children}</${node.tag}>`
+}
+function extractFindBody(root) {
+  const stack = [root]
+  while (stack.length > 0) {
+    const node = stack.pop()
+    if (node.tag === 'body') return node
+    for (const child of node.children) if (child.text === undefined) stack.push(child)
+  }
+  return null
+}
+function extractLargest(root, tag) {
+  let best = null
+  const stack = [root]
+  while (stack.length > 0) {
+    const node = stack.pop()
+    for (const child of node.children) {
+      if (child.text !== undefined) continue
+      stack.push(child)
+      if (child.tag !== tag) continue
+      const size = extractPlain(extractText(child)).length
+      if (best === null || size > best.size) best = { node: child, size }
+    }
+  }
+  return best
+}
+function extractMainHtml(html) {
+  try {
+    const source = String(html ?? '')
+    if (source.trim() === '') return null
+    const root = extractParse(source)
+    const body = extractFindBody(root) ?? root
+    const bodySize = extractPlain(extractText(body)).length
+    if (bodySize < EXTRACT_MIN_CHARS) return null
+    extractPrune(root, bodySize)
+    const best = [extractLargest(body, 'article'), extractLargest(body, 'main')].filter(Boolean).sort((a, b) => b.size - a.size)[0]
+    const chosen = best !== undefined && best.size >= EXTRACT_MIN_CHARS && best.size >= bodySize * 0.5 ? best.node : body
+    const output = extractSerialize(chosen)
+    return extractPlain(output).length >= EXTRACT_MIN_CHARS ? output : null
+  } catch {
+    return null
+  }
 }
 async function request(url, signal, { json = false, timeout = 10000, headers = {}, redirect = 'follow' } = {}) {
   const ctrl = new AbortController(); const timer = setTimeout(() => ctrl.abort(), timeout)
@@ -612,7 +756,9 @@ async function run(engine, q, o, signal, timeRange, key = '') {
     const endpoint=perplexityEndpoint(o.perplexityBaseUrl)
     const model=o.perplexityModel||'sonar'
     const messages=custom?[{role:'system',content:'Return a concise factual answer grounded in live web search, citing sources inline with exact Markdown links [Title](https://exact-url) and a Sources section. Never invent URLs.'},{role:'user',content:q}]:[{role:'user',content:q}]
-    const d=await postJson(endpoint,{model,max_tokens:1024,messages,...(/(?:search-preview|search-api)/i.test(model)?{web_search_options:{search_context_size:'medium'}}:{})},signal,{authorization:`Bearer ${key}`,accept:'application/json'},custom?45000:20000)
+    const headers={authorization:`Bearer ${key}`,accept:'application/json'}
+    if(new URL(endpoint).hostname.toLowerCase()==='api.perplexity.ai')headers['x-pplx-integration']='magpie-free-search'
+    const d=await postJson(endpoint,{model,max_tokens:1024,messages,...(/(?:search-preview|search-api)/i.test(model)?{web_search_options:{search_context_size:'medium'}}:{})},signal,headers,custom?45000:20000)
     const answer=d?.choices?.[0]?.message?.content
     const lists=[d?.citations,d?.search_results,d?.annotations,d?.choices?.[0]?.message?.citations,d?.choices?.[0]?.message?.search_results,d?.choices?.[0]?.message?.annotations,d?.choices?.[0]?.annotations]
     if(!d||typeof d!=='object'||Array.isArray(d)||d.error||!Array.isArray(d.choices)||typeof answer!=='string'||lists.some(list=>list!=null&&!Array.isArray(list)))throw Error('Perplexity invalid response')
@@ -725,13 +871,14 @@ async function fetchPublicPage(url,o,signal) {
     for(let i=0;i<4;i++) {
       if(blocked(u.href,o))throw Error('Domain blocked')
       await assertPublicHost(u)
-      const r=await fetch(u.href,{signal:ctrl.signal,redirect:'manual',headers:{'User-Agent':'Mozilla/5.0 (compatible; MagpieFreeSearch/0.9.8; +https://github.com/stanlylove/magpie-free-search)'}})
+      const r=await fetch(u.href,{signal:ctrl.signal,redirect:'manual',headers:{'User-Agent':'Mozilla/5.0 (compatible; MagpieFreeSearch/0.9.9; +https://github.com/stanlylove/magpie-free-search)'}})
       if(r.status>=300&&r.status<400) { const location=r.headers.get('location');if(!location)throw Error('Redirect without Location');u=safeUrl(new URL(location,u).href);continue }
       if(!r.ok)throw Error(`HTTP ${r.status}`)
       if(Number(r.headers.get('content-length')||0)>1000000)throw Error('Page too large')
       if(!/text\/|application\/json|application\/xml/.test(r.headers.get('content-type')||''))throw Error('Only text pages are supported')
       const html=await readLimited(r,1000000)
-      return {url:u.href,content:text(slimHtml(html),16000)}
+      const slim=slimHtml(html)
+      return {url:u.href,content:text(o.extract==='simple'?(extractMainHtml(slim)??slim):slim,16000)}
     }
     throw Error('Too many redirects')
   } finally {clearTimeout(timer);signal?.removeEventListener('abort',abort)}

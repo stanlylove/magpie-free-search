@@ -19,7 +19,7 @@ test('Magpie 只声明 settings 面板，不注册独立插件页面', () => {
   assert.match(p.magpie.summary.zh, /19/)
   assert.ok(Buffer.byteLength(p.magpie.summary.zh, 'utf8') <= 300)
   assert.ok(p.magpie.summary.en)
-  assert.equal(p.version, '0.9.8')
+  assert.equal(p.version, '0.9.9')
   assert.equal(p.magpie.panels[0].slot, 'settings')
   assert.equal(p.magpie.panels[0].file, 'page/index.html')
   assert.equal(p.magpie.page, undefined)
@@ -477,6 +477,51 @@ test('网页抓取先剥离脚本样式等噪声，正文预算留给内容', as
     assert.ok(!r.content.includes('HTML_COMMENT'))
     assert.ok(!r.content.includes('xxxx'))
   })
+})
+
+test('抓取正文抽取默认关闭，开启后剔除导航、侧栏与页脚', async () => {
+  const page='<html><body><nav class="navbar"><a href="/">NAV_LINK_TEXT</a></nav><div class="sidebar">'+'SIDEBAR_TEXT '.repeat(30)+'</div><article><h1>Title</h1><p>'+'MAIN_CONTENT_SENTENCE '.repeat(30)+'</p></article><footer>FOOTER_TEXT</footer></body></html>'
+  const plain=await FreeSearchPlugin({},{enabled:['npm'],mode:'npm',extraTools:true})
+  await withFetch(async()=>new Response(page,{status:200,headers:{'content-type':'text/html'}}),async()=>{
+    const r=JSON.parse(await plain.tool.web_fetch.execute({url:'https://93.184.216.34/plain'},context()))
+    assert.match(r.content,/NAV_LINK_TEXT/)
+    assert.match(r.content,/MAIN_CONTENT_SENTENCE/)
+  })
+  const extracted=await FreeSearchPlugin({},{enabled:['npm'],mode:'npm',extraTools:true,extract:'simple'})
+  await withFetch(async()=>new Response(page,{status:200,headers:{'content-type':'text/html'}}),async()=>{
+    const r=JSON.parse(await extracted.tool.web_fetch.execute({url:'https://93.184.216.34/extract'},context()))
+    assert.match(r.content,/MAIN_CONTENT_SENTENCE/)
+    assert.ok(!r.content.includes('NAV_LINK_TEXT'))
+    assert.ok(!r.content.includes('SIDEBAR_TEXT'))
+    assert.ok(!r.content.includes('FOOTER_TEXT'))
+  })
+})
+
+test('正文抽取失败时回退原始内容，短页面不受影响', async () => {
+  const short='<html><body><nav>SHORT_NAV</nav><p>tiny page</p></body></html>'
+  const plugin=await FreeSearchPlugin({},{enabled:['npm'],mode:'npm',extraTools:true,extract:'simple'})
+  await withFetch(async()=>new Response(short,{status:200,headers:{'content-type':'text/html'}}),async()=>{
+    const r=JSON.parse(await plugin.tool.web_fetch.execute({url:'https://93.184.216.34/tiny'},context()))
+    assert.match(r.content,/SHORT_NAV/)
+    assert.match(r.content,/tiny page/)
+  })
+})
+
+test('Perplexity 只在官方域名发送归因头，自定义网关不带插件名', async () => {
+  const official=await FreeSearchPlugin({},{enabled:[]})
+  let officialHeaders=null
+  await withFetch(async(_url,init)=>{officialHeaders=init.headers;return json({citations:['https://example.com/pplx'],choices:[{message:{content:'pplx answer'}}]})},async()=>{
+    const pages=await official.search.perplexity.execute({query:'perplexity attribution',count:1,key:'stored-key'},context())
+    assert.match(pages[0].url,/example\.com\/pplx/)
+  })
+  assert.equal(officialHeaders['x-pplx-integration'],'magpie-free-search')
+  const custom=await FreeSearchPlugin({},{enabled:[],perplexityBaseUrl:'http://127.0.0.1:8787/v1'})
+  let customHeaders=null
+  await withFetch(async(_url,init)=>{customHeaders=init.headers;return json({citations:['https://example.com/gateway'],choices:[{message:{content:'gateway answer'}}]})},async()=>{
+    await custom.search.perplexity.execute({query:'perplexity attribution custom',count:1,key:'stored-key'},context())
+  })
+  assert.equal(customHeaders['x-pplx-integration'],undefined)
+  assert.ok(customHeaders.authorization,'custom gateway still authenticated')
 })
 
 test('缓存开关关闭后同一查询仍会重新请求来源', async () => {
