@@ -25,6 +25,7 @@
   ]
   const defaults = {
     mode:'auto',
+    searchProfile:'off',
     enabled:ids.filter(x=>x!=='searxng'),
     fallback:['bing','ddg','ddg-lite','anysearch','tavily','you','wikipedia'],
     fallbackOn:failureClasses.map(([id])=>id),
@@ -95,6 +96,7 @@
   let cleanSnapshot = ''
   const snapshot = () => JSON.stringify({
     mode: $('mode').value,
+    searchProfile: $('searchProfile').value,
     safeSearch: $('safeSearch').value,
     fallback: $('fallback').value,
     zhPool: $('zhPool').value,
@@ -174,7 +176,8 @@
     setupFilter('engineFilter', 'engineFilterClear', 'engineFilterCount', 'engineFilterEmpty', 'engines')
     setupFilter('keyedFilter', 'keyedFilterClear', 'keyedFilterCount', 'keyedFilterEmpty', 'keyed')
     const render = value => {
-      for (const id of ['mode','safeSearch','cacheMinutes','maxResults','bingMarket','multiMaxEngines','multiMinSources','multiMaxResults','deepseekSnippetMax','deepseekSnippetBudget','deepseekMinScore','searxngUrl','tavilyBaseUrl','perplexityBaseUrl','perplexityModel','deepseekBaseUrl','zhipuSearchEngine','metasoScope','yuanbaoMode','yuanbaoSite']) $(id).value = value[id] ?? ''
+      for (const id of ['mode','searchProfile','safeSearch','cacheMinutes','maxResults','bingMarket','multiMaxEngines','multiMinSources','multiMaxResults','deepseekSnippetMax','deepseekSnippetBudget','deepseekMinScore','searxngUrl','tavilyBaseUrl','perplexityBaseUrl','perplexityModel','deepseekBaseUrl','zhipuSearchEngine','metasoScope','yuanbaoMode','yuanbaoSite']) $(id).value = value[id] ?? ''
+      if (!['off','fast','balanced','deep'].includes($('searchProfile').value)) $('searchProfile').value = 'off'
       for (const id of ['zhPool','enPool','fallback','blockedDomains']) $(id).value = (value[id] || []).join(', ')
       $('cache').checked = value.cache !== false
       $('extract').checked = value.extract === 'simple'
@@ -207,7 +210,7 @@
       status('正在保存…', 'info')
       try {
         const next = { ...o }
-        for (const id of ['mode','safeSearch','bingMarket','searxngUrl','tavilyBaseUrl','perplexityBaseUrl','perplexityModel','deepseekBaseUrl','zhipuSearchEngine','metasoScope','yuanbaoSite']) next[id] = $(id).value.trim()
+        for (const id of ['mode','searchProfile','safeSearch','bingMarket','searxngUrl','tavilyBaseUrl','perplexityBaseUrl','perplexityModel','deepseekBaseUrl','zhipuSearchEngine','metasoScope','yuanbaoSite']) next[id] = $(id).value.trim()
         for (const id of ['cacheMinutes','maxResults','multiMaxEngines','multiMinSources','multiMaxResults','deepseekSnippetMax','deepseekSnippetBudget','deepseekMinScore']) next[id] = Number($(id).value)
         next.yuanbaoMode = Number($('yuanbaoMode').value)
         for (const id of ['zhPool','enPool','fallback','blockedDomains']) next[id] = split($(id).value)

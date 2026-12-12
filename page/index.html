@@ -46,6 +46,18 @@
           <small class="hint">Auto 按查询语言选择首选引擎；Multi 使用下方并发池。</small>
         </div>
         <div class="row">
+          <label class="label" for="searchProfile">搜索强度</label>
+          <div class="control">
+            <select id="searchProfile">
+              <option value="off">跟随默认模式</option>
+              <option value="fast">Fast · 单引擎</option>
+              <option value="balanced">Balanced · 单引擎</option>
+              <option value="deep">Deep · 多引擎</option>
+            </select>
+          </div>
+          <small class="hint">仅当默认模式为 Auto / Multi 时生效，点名具体引擎不受影响；Deep 未设置并发上限时默认使用 6 个来源。</small>
+        </div>
+        <div class="row">
           <label class="label" for="safeSearch">安全搜索</label>
           <div class="control">
             <select id="safeSearch">

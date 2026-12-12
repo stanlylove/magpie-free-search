@@ -17,11 +17,14 @@ const FAILURE_CLASSES = ['quota', 'auth', 'bot-wall', 'transient', 'invalid-resp
 const TOOL_IDS = ['web_search', 'advanced_search', 'multi_search', 'platform_search', 'domain_search', 'web_fetch', 'research', 'free_search_test', 'cache_search', 'video_search', 'weather']
 const ZHIPU_ENGINES = ['search_std', 'search_pro', 'search_pro_sogou', 'search_pro_quark']
 const METASO_SCOPES = ['webpage', 'document', 'scholar']
+const SEARCH_PROFILES = ['off', 'fast', 'balanced', 'deep']
+const PROFILE_CEILINGS = { fast: 1, balanced: 3, deep: 6 }
 const NAMES = {bing:'Bing',ddg:'DuckDuckGo', 'ddg-lite':'DuckDuckGo Lite',searxng:'SearXNG',wikipedia:'Wikipedia',github:'GitHub',hackernews:'Hacker News',npm:'npm',pypi:'PyPI',hex:'Hex.pm',openlibrary:'Open Library',crossref:'Crossref',arxiv:'arXiv',anysearch:'AnySearch',tavily:'Tavily',firecrawl:'Firecrawl',you:'You.com',exa:'Exa',parallel:'Parallel',keenable:'Keenable',brave:'Brave Search',zhipu:'智谱 Web Search',serpbase:'SerpBase',serper:'Serper',serply:'Serply',outcrawl:'Outcrawl',specstream:'SpecStream',tapline:'Tapline','deepseek-tools':'DeepSeek 原生搜索',perplexity:'Perplexity',tinyfish:'TinyFish',jina:'Jina Search',baidu:'百度千帆 AI 搜索',doubao:'豆包联网搜索',kimi:'Kimi 联网搜索',aliyun:'阿里云百炼搜索',metaso:'秘塔搜索',yuanbao:'腾讯元宝搜索',webz:'Webz.io 新闻搜索'}
 const KEYED = new Set(['anysearch','tavily','firecrawl','you','exa','parallel','keenable',...KEY_ENGINES])
 const KEY_URLS = {anysearch:'https://www.anysearch.com/',tavily:'https://app.tavily.com/',firecrawl:'https://www.firecrawl.dev/',you:'https://you.com/platform/api-keys',exa:'https://dashboard.exa.ai/api-keys',parallel:'https://platform.parallel.ai/',keenable:'https://keenable.ai/',brave:'https://api-dashboard.search.brave.com',zhipu:'https://bigmodel.cn/apikey/platform',serpbase:'https://serpbase.dev',serper:'https://serper.dev',serply:'https://serply.io',outcrawl:'https://outcrawl.ai',specstream:'https://specstream.ai/signup',tapline:'https://tapline.sh','deepseek-tools':'https://platform.deepseek.com/api_keys',perplexity:'https://www.perplexity.ai/settings/api',tinyfish:'https://agent.tinyfish.ai/api-keys',jina:'https://jina.ai',baidu:'https://console.bce.baidu.com/qianfan/overview',doubao:'https://console.volcengine.com/search-infinity/web-search',kimi:'https://platform.moonshot.cn/console/api-keys',aliyun:'https://bailian.console.aliyun.com/',metaso:'https://metaso.cn/api',yuanbao:'https://console.cloud.tencent.com/wsapi',webz:'https://app.webz.io/login/signup'}
 const DEFAULTS = {
   mode: 'auto',
+  searchProfile: 'off',
   enabled: AGGREGATE_ENGINES.filter(e => e !== 'searxng'),
   fallback: ['bing', 'ddg', 'ddg-lite', 'anysearch', 'tavily', 'you', 'wikipedia'],
   fallbackOn: [...FAILURE_CLASSES],
@@ -52,7 +55,7 @@ const DEFAULTS = {
   deepseekMinScore: 0,
   disabledTools: [],
 }
-const UA = 'magpie-free-search-port/0.9.10 (+https://github.com/stanlylove/magpie-free-search)'
+const UA = 'magpie-free-search-port/0.9.11 (+https://github.com/stanlylove/magpie-free-search)'
 const memory = new Map(), cooling = new Map(), documents = new Map()
 // Magpie accepts JSON Schema directly. Avoid Bun's implicit network install of
 // @opencode-ai/plugin when loading an unpacked local folder (20s host deadline).
@@ -78,6 +81,15 @@ function tool(def) {
 }
 const text = (v, limit = 300) => Array.from(String(v ?? '').replace(/<\/?untrusted-web-content[^>]*>/gi, '').replace(/<[^>]*>/g, ' ').replace(/&amp;/g,'&').replace(/&quot;/g,'"').replace(/&#39;/g,"'").replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '\uFFFD').replace(/\s+/g,' ').trim()).slice(0,limit).join('')
 const isZh = q => /[\u3400-\u9fff]/.test(q)
+const normalizeSearchProfile = value => {
+  const profile = String(value ?? '').trim().toLowerCase()
+  return SEARCH_PROFILES.includes(profile) ? profile : 'off'
+}
+const effectiveMaxEngines = (configuredMax, profile) => {
+  const configured = Number(configuredMax)
+  if (Number.isFinite(configured) && configured > 0) return Math.floor(configured)
+  return PROFILE_CEILINGS[normalizeSearchProfile(profile)] ?? 0
+}
 function cfg(options) {
   const o = { ...DEFAULTS, ...(options || {}) }
   o.enabled = Array.isArray(o.enabled) ? o.enabled.filter(x => AGGREGATE_ENGINES.includes(x)) : [...DEFAULTS.enabled]
@@ -87,6 +99,7 @@ function cfg(options) {
   o.maxResults = Math.max(1, Math.min(20, Number(o.maxResults) || 8))
   o.cache = o.cache !== false
   o.cacheMinutes = Math.max(0, Math.min(60, Number(o.cacheMinutes) || 0))
+  o.searchProfile = normalizeSearchProfile(o.searchProfile)
   o.multiMaxEngines = Math.max(0, Math.min(20, Math.floor(Number(o.multiMaxEngines) || 0)))
   o.multiMinSources = Math.max(1, Math.min(10, Math.floor(Number(o.multiMinSources) || 1)))
   o.multiMaxResults = Math.max(1, Math.min(100, Math.floor(Number(o.multiMaxResults) || 20)))
@@ -880,7 +893,7 @@ async function fetchPublicPage(url,o,signal) {
     for(let i=0;i<4;i++) {
       if(blocked(u.href,o))throw Error('Domain blocked')
       await assertPublicHost(u)
-      const r=await fetch(u.href,{signal:ctrl.signal,redirect:'manual',headers:{'User-Agent':'Mozilla/5.0 (compatible; MagpieFreeSearch/0.9.10; +https://github.com/stanlylove/magpie-free-search)'}})
+      const r=await fetch(u.href,{signal:ctrl.signal,redirect:'manual',headers:{'User-Agent':'Mozilla/5.0 (compatible; MagpieFreeSearch/0.9.11; +https://github.com/stanlylove/magpie-free-search)'}})
       if(r.status>=300&&r.status<400) { const location=r.headers.get('location');if(!location)throw Error('Redirect without Location');u=safeUrl(new URL(location,u).href);continue }
       if(!r.ok)throw Error(`HTTP ${r.status}`)
       if(Number(r.headers.get('content-length')||0)>1000000)throw Error('Page too large')
@@ -951,10 +964,14 @@ async function search(q,o,signal,{engine,timeRange,multi=false,strict=false}={})
   const onAbort=()=>budget.abort();signal?.addEventListener('abort',onAbort,{once:true})
   if(signal?.aborted)budget.abort()
   try {
-  const available=o.enabled.filter(e=>ENGINES.includes(e)); const primary=engine||o.mode
+  const available=o.enabled.filter(e=>ENGINES.includes(e))
+  const configuredMode=String(o.mode ?? '').trim()
+  const routeProfile=engine||multi?'off':normalizeSearchProfile(o.searchProfile)
+  const profileApplies=routeProfile!=='off'&&(configuredMode===''||configuredMode==='auto'||configuredMode==='multi')
+  const primary=engine||(profileApplies?(routeProfile==='deep'?'multi':'auto'):(configuredMode||'auto'))
   if(multi || primary==='multi') {
     const pool=(isZh(q)?o.zhPool:o.enPool).filter(e=>available.includes(e))
-    const maxEngines=Number(o.multiMaxEngines)||0
+    const maxEngines=effectiveMaxEngines(o.multiMaxEngines,profileApplies?routeProfile:'off')
     const chosen=[...(pool.length?pool:available).slice(0,maxEngines>0?maxEngines:undefined)]
     const settled=await Promise.allSettled(chosen.map(e=>one(e,q,o,budget.signal,timeRange)))
     const ok=settled.filter(x=>x.status==='fulfilled').map(x=>x.value.results)

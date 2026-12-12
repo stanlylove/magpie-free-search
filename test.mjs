@@ -19,7 +19,7 @@ test('Magpie 只声明 settings 面板，不注册独立插件页面', () => {
   assert.match(p.magpie.summary.zh, /19/)
   assert.ok(Buffer.byteLength(p.magpie.summary.zh, 'utf8') <= 300)
   assert.ok(p.magpie.summary.en)
-  assert.equal(p.version, '0.9.10')
+  assert.equal(p.version, '0.9.11')
   assert.equal(p.magpie.panels[0].slot, 'settings')
   assert.equal(p.magpie.panels[0].file, 'page/index.html')
   assert.equal(p.magpie.page, undefined)
@@ -567,6 +567,71 @@ test('Multi 并发上限限制同时启动的来源数量', async () => {
     assert.equal(calls,1)
     assert.deepEqual(r.engines,['npm'])
   })
+})
+
+test('搜索强度 deep 在 Auto 下启用多引擎，未配置并发上限时默认 6 个来源', async () => {
+  const engines=['wikipedia','github','hackernews','npm','pypi','hex','openlibrary']
+  const {tool}=await FreeSearchPlugin({}, {enabled:engines,mode:'auto',enPool:engines,searchProfile:'deep',multiMinSources:1,extraTools:true})
+  let calls=0
+  await withFetch(async url=>{
+    calls++
+    const host=new URL(String(url)).hostname
+    if(host.endsWith('wikipedia.org'))return json({query:{pages:{1:{title:'Wiki result',extract:'wiki snippet'}}}})
+    if(host==='api.github.com')return json({items:[{html_url:'https://example.com/github',full_name:'example/github',description:'repo'}]})
+    if(host==='hn.algolia.com')return json({hits:[{url:'https://example.com/hn',title:'HN result',points:1,num_comments:0}]})
+    if(host==='registry.npmjs.org')return json(npmData)
+    if(host==='pypi.org')return json({info:{name:'pypi-item',version:'1.0',summary:'package',package_url:'https://example.com/pypi'}})
+    if(host==='hex.pm')return json([{name:'hexpkg',latest_stable_version:'1.0.0',downloads:{all:10},meta:{description:'hex package'}}])
+    if(host==='openlibrary.org')return json({docs:[{key:'OL123W',title:'Book result',edition_count:1}]})
+    throw Error(`unexpected request: ${url}`)
+  },async()=>{
+    const r=JSON.parse(await tool.web_search.execute({query:'profile deep default ceiling'},context()))
+    assert.equal(r.mode,'multi')
+    assert.equal(r.engines.length,6)
+    assert.equal(calls,6)
+  })
+})
+
+test('搜索强度 fast 覆盖 Multi，点名引擎与显式 multi_search 不受档位影响', async () => {
+  const fast=await FreeSearchPlugin({}, {enabled:['npm','github'],mode:'multi',enPool:['npm','github'],searchProfile:'fast',extraTools:true})
+  let fastCalls=0
+  await withFetch(async()=>{fastCalls++;return json(npmData)},async()=>{
+    const r=JSON.parse(await fast.tool.web_search.execute({query:'profile fast override'},context()))
+    assert.equal(r.mode,'single')
+    assert.equal(r.engine,'npm')
+    assert.equal(fastCalls,1)
+  })
+
+  const explicit=await FreeSearchPlugin({}, {enabled:['npm','github'],mode:'auto',searchProfile:'deep',extraTools:true})
+  let explicitCalls=0
+  await withFetch(async()=>{explicitCalls++;return json(npmData)},async()=>{
+    const r=JSON.parse(await explicit.tool.web_search.execute({query:'profile explicit engine',engine:'npm'},context()))
+    assert.equal(r.mode,'single')
+    assert.equal(r.engine,'npm')
+    assert.equal(explicitCalls,1)
+  })
+
+  let multiCalls=0
+  await withFetch(async url=>{
+    multiCalls++
+    return String(url).includes('npmjs.org')
+      ? json({objects:[{package:{name:'react',version:'1',links:{npm:'https://www.npmjs.com/package/react'}}}]})
+      : json({items:[{html_url:'https://github.com/example/explicit',full_name:'example/explicit',description:'repo'}]})
+  },async()=>{
+    const r=JSON.parse(await fast.tool.multi_search.execute({query:'profile explicit multi'},context()))
+    assert.equal(r.mode,'multi')
+    assert.equal(multiCalls,2)
+  })
+})
+
+test('搜索强度设置默认 off，并参与设置页保存快照', () => {
+  const html=readFileSync(new URL('./page/index.html',import.meta.url),'utf8')
+  const js=readFileSync(new URL('./page/app.js',import.meta.url),'utf8')
+  assert.match(html,/id="searchProfile"/)
+  assert.match(html,/value="deep"/)
+  assert.match(js,/searchProfile:'off'/)
+  assert.match(js,/searchProfile: \$\('searchProfile'\)\.value/)
+  assert.match(js,/'mode','searchProfile','safeSearch'/)
 })
 
 test('Multi 目标成功源数不足时用池外来源补跑，并限制合并结果数', async () => {
