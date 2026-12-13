@@ -2,6 +2,29 @@
 
 本项目的插件版本、Git 标签和 GitHub Release 使用同一个版本号。每条记录同时标注本次同步的上游 `DDDMUC/dsh-free-search` 版本与提交，便于核对移植范围。
 
+## 0.9.13 — 2026-12-13
+
+上游基线：`DDDMUC/dsh-free-search` `1.1.0`（提交 `1402628`，无新提交）
+
+### 新增
+
+- 关闭或卸载插件时自动清除本插件生成的 Library MCP 记录：
+  - 卸载：Magpie 宿主按 `plugin` 标记自动移除；宿主退出时本插件也会同步确认清理。
+  - 关闭：插件在宿主退出前同步删除自己的记录；若宿主直接结束进程，下次加载时兜底清理。
+  - 关闭「扩展工具」后重新加载插件也会清除上次留下的记录。
+
+### 安全
+
+- 只删除 `plugin` 字段等于 `magpie-free-search-port` 的记录；同名但无标记的用户自建服务器、其他插件记录、`pluginsOffered` 及其他 Library 字段原样保留。
+- `plugins.json` 缺失、损坏、结构未知或插件条目无法识别（例如本地文件夹安装）时按“仍启用”处理，不删除任何记录；写入前保留 `library.json.codex.bak`。
+- 清理是幂等的；缺少 `library.json`、无本插件记录或 JSON 损坏时返回状态而不改写文件。
+
+### 验证
+
+- `node --check index.mjs`、`node --check page/app.js`：通过。
+- `node --test test.mjs`：79 项全部通过，0 失败；新增清理、用户自建服务器保留、插件开关状态识别和扩展工具关闭兜底用例。
+- `git diff --check`：无空白错误。
+
 ## 0.9.12 — 2026-12-13
 
 上游基线：`DDDMUC/dsh-free-search` `1.1.0`（提交 `1402628`）

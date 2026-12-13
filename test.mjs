@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { ensurePluginMcp, FreeSearchPlugin } from './index.mjs'
+import { ensurePluginMcp, FreeSearchPlugin, pluginStillEnabled, removePluginMcp } from './index.mjs'
 
 const context = () => ({ abort: new AbortController().signal })
 const json = value => new Response(JSON.stringify(value), { status: 200, headers: { 'content-type': 'application/json' } })
@@ -19,7 +19,7 @@ test('Magpie 只声明 settings 面板，不注册独立插件页面', () => {
   assert.match(p.magpie.summary.zh, /20/)
   assert.ok(Buffer.byteLength(p.magpie.summary.zh, 'utf8') <= 300)
   assert.ok(p.magpie.summary.en)
-  assert.equal(p.version, '0.9.12')
+assert.equal(p.version, '0.9.13')
   assert.equal(p.magpie.panels[0].slot, 'settings')
   assert.equal(p.magpie.panels[0].file, 'page/index.html')
   assert.equal(p.magpie.page, undefined)
@@ -862,6 +862,100 @@ test('扩展工具启用时只补回本插件缺失的 Magpie MCP 记录', () =>
     writeFileSync(join(dir,'library.json'),'{broken')
     assert.equal(ensurePluginMcp({configDir:dir}).status,'library-invalid')
   } finally {
+    rmSync(dir,{recursive:true,force:true})
+  }
+})
+
+test('关闭或卸载插件时只清除本插件标记的 MCP 记录', () => {
+  const dir=mkdtempSync(join(tmpdir(),'magpie-free-search-mcp-clean-'))
+  try {
+    writeFileSync(join(dir,'gateway.json'),JSON.stringify({addr:'127.0.0.1:3425'}))
+    writeFileSync(join(dir,'library.json'),JSON.stringify({mcp:[],pluginsOffered:['magpie-free-search-port'],other:'kept'}))
+    assert.equal(ensurePluginMcp({configDir:dir}).status,'added')
+    let library=JSON.parse(readFileSync(join(dir,'library.json'),'utf8'))
+    library.mcp.push(
+      {name:'magpie-image',transport:'stdio'},
+      {name:'magpie-free-search-port',transport:'http',url:'https://user.example/mcp'},
+      {name:'other-plugin',transport:'http',plugin:'other-plugin'},
+    )
+    writeFileSync(join(dir,'library.json'),JSON.stringify(library))
+
+    const removed=removePluginMcp({configDir:dir})
+    assert.equal(removed.status,'removed')
+    assert.deepEqual(removed.names,['magpie-free-search-port'])
+    library=JSON.parse(readFileSync(join(dir,'library.json'),'utf8'))
+    assert.equal(library.other,'kept')
+    assert.deepEqual(library.pluginsOffered,['magpie-free-search-port'])
+    assert.deepEqual(library.mcp.map(x=>x.name).sort(),['magpie-free-search-port','magpie-image','other-plugin'])
+    assert.equal(library.mcp.find(x=>x.name==='magpie-free-search-port').plugin,undefined)
+    assert.equal(library.mcp.find(x=>x.name==='other-plugin').plugin,'other-plugin')
+    assert.equal(removePluginMcp({configDir:dir}).status,'absent')
+    assert.equal(removePluginMcp({configDir:dir}).status,'absent')
+
+    writeFileSync(join(dir,'library.json'),JSON.stringify({other:'kept'}))
+    assert.equal(removePluginMcp({configDir:dir}).status,'absent')
+    writeFileSync(join(dir,'library.json'),JSON.stringify({mcp:'bad'}))
+    assert.equal(removePluginMcp({configDir:dir}).status,'mcp-invalid')
+    writeFileSync(join(dir,'library.json'),'{broken')
+    assert.equal(removePluginMcp({configDir:dir}).status,'library-invalid')
+  } finally {
+    rmSync(dir,{recursive:true,force:true})
+  }
+})
+
+test('插件仍启用或状态无法读取时保留 MCP，关闭后才清理', () => {
+  const dir=mkdtempSync(join(tmpdir(),'magpie-free-search-mcp-state-'))
+  try {
+    assert.equal(pluginStillEnabled({configDir:dir}),true)
+    writeFileSync(join(dir,'plugins.json'),JSON.stringify({plugins:[{spec:'https://github.com/stanlylove/magpie-free-search'}]}))
+    assert.equal(pluginStillEnabled({configDir:dir}),true)
+    writeFileSync(join(dir,'plugins.json'),JSON.stringify({plugins:[{spec:'https://github.com/stanlylove/magpie-free-search',off:true}]}))
+    assert.equal(pluginStillEnabled({configDir:dir}),false)
+    writeFileSync(join(dir,'plugins.json'),JSON.stringify({plugins:[{spec:'@guotree/magpie-websearch@latest'},{spec:'https://github.com/stanlylove/magpie-free-search',off:true}]}))
+    assert.equal(pluginStillEnabled({configDir:dir}),false)
+    writeFileSync(join(dir,'plugins.json'),JSON.stringify([{spec:'https://github.com/stanlylove/magpie-free-search'}]))
+    assert.equal(pluginStillEnabled({configDir:dir}),true)
+    writeFileSync(join(dir,'plugins.json'),'{broken')
+    assert.equal(pluginStillEnabled({configDir:dir}),true)
+    writeFileSync(join(dir,'plugins.json'),JSON.stringify({other:'kept'}))
+    assert.equal(pluginStillEnabled({configDir:dir}),true)
+    writeFileSync(join(dir,'plugins.json'),JSON.stringify({plugins:[{spec:'https://github.com/stanlylove/not-magpie-free-search'}]}))
+    assert.equal(pluginStillEnabled({configDir:dir}),true)
+    writeFileSync(join(dir,'plugins.json'),JSON.stringify({plugins:[{spec:'https://github.com/stanlylove/magpie-free-search.git',off:false}]}))
+    assert.equal(pluginStillEnabled({configDir:dir}),true)
+    writeFileSync(join(dir,'plugins.json'),JSON.stringify({plugins:[{spec:'https://github.com/stanlylove/magpie-free-search',off:true},{spec:'https://github.com/stanlylove/magpie-free-search',off:false}]}))
+    assert.equal(pluginStillEnabled({configDir:dir}),true)
+    writeFileSync(join(dir,'plugins.json'),JSON.stringify({plugins:[]}))
+    assert.equal(pluginStillEnabled({configDir:dir}),false)
+  } finally {
+    rmSync(dir,{recursive:true,force:true})
+  }
+})
+
+test('扩展工具关闭时加载插件会清掉上次留下的本插件 MCP', async () => {
+  const dir=mkdtempSync(join(tmpdir(),'magpie-free-search-mcp-off-'))
+  const keys=['MAGPIE_CONFIG_DIR','NODE_TEST_CONTEXT']
+  const saved=Object.fromEntries(keys.map(k=>[k,process.env[k]]))
+  try {
+    writeFileSync(join(dir,'gateway.json'),JSON.stringify({addr:'127.0.0.1:3425'}))
+    writeFileSync(join(dir,'library.json'),JSON.stringify({mcp:[],pluginsOffered:['magpie-free-search-port']}))
+    assert.equal(ensurePluginMcp({configDir:dir}).status,'added')
+    const hooks=await FreeSearchPlugin({}, {extraTools:false})
+    assert.equal(hooks.tool,undefined)
+    assert.equal(JSON.parse(readFileSync(join(dir,'library.json'),'utf8')).mcp.length,1)
+
+    delete process.env.NODE_TEST_CONTEXT
+    process.env.MAGPIE_CONFIG_DIR=dir
+    const live=await FreeSearchPlugin({}, {extraTools:false})
+    assert.equal(live.tool,undefined)
+    assert.deepEqual(JSON.parse(readFileSync(join(dir,'library.json'),'utf8')).mcp,[])
+
+    assert.equal(ensurePluginMcp({configDir:dir}).status,'added')
+    const again=await FreeSearchPlugin({}, {extraTools:true})
+    assert.ok(again.tool.web_search)
+    assert.equal(JSON.parse(readFileSync(join(dir,'library.json'),'utf8')).mcp.length,1)
+  } finally {
+    for(const k of keys) if(saved[k]===undefined) delete process.env[k]; else process.env[k]=saved[k]
     rmSync(dir,{recursive:true,force:true})
   }
 })
