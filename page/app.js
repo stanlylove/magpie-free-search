@@ -1,7 +1,7 @@
 // 普通脚本而非 module：Magpie 的沙盒 iframe 可能具有不透明 origin，module 加载会触发 CORS。
 ;(async () => {
   const ids = ['bing','ddg','ddg-lite','searxng','wikipedia','github','hackernews','npm','pypi','hex','openlibrary','crossref','arxiv','anysearch','tavily','firecrawl','you','exa','parallel','keenable']
-  const keyed = ['brave','zhipu','serpbase','serper','serply','outcrawl','specstream','tapline','deepseek-tools','perplexity','tinyfish','jina','baidu','doubao','kimi','aliyun','metaso','yuanbao','webz']
+  const keyed = ['brave','zhipu','serpbase','serper','serply','outcrawl','specstream','tapline','searchapi','deepseek-tools','perplexity','tinyfish','jina','baidu','doubao','kimi','aliyun','metaso','yuanbao','webz']
   const failureClasses = [
     ['quota','额度/预算耗尽'],
     ['auth','鉴权失败'],

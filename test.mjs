@@ -15,11 +15,11 @@ test('Magpie 只声明 settings 面板，不注册独立插件页面', () => {
   const p = JSON.parse(readFileSync(new URL('./package.json', import.meta.url)))
   assert.equal(p.magpie.name, '免费搜索')
   assert.ok(Buffer.byteLength(p.magpie.name, 'utf8') <= 80)
-  assert.match(p.magpie.summary.zh, /39/)
-  assert.match(p.magpie.summary.zh, /19/)
+  assert.match(p.magpie.summary.zh, /40/)
+  assert.match(p.magpie.summary.zh, /20/)
   assert.ok(Buffer.byteLength(p.magpie.summary.zh, 'utf8') <= 300)
   assert.ok(p.magpie.summary.en)
-  assert.equal(p.version, '0.9.11')
+  assert.equal(p.version, '0.9.12')
   assert.equal(p.magpie.panels[0].slot, 'settings')
   assert.equal(p.magpie.panels[0].file, 'page/index.html')
   assert.equal(p.magpie.page, undefined)
@@ -75,7 +75,7 @@ test('工具注册、定向搜索与缓存命中', async () => {
 test('Magpie 原生 search hook 免密钥注册、尊重结果数量', async () => {
   const hooks = await FreeSearchPlugin({}, {enabled:['npm'],mode:'npm'})
   assert.equal(hooks.tool,undefined)
-  assert.equal(Object.keys(hooks.search).length,40)
+  assert.equal(Object.keys(hooks.search).length,41)
   assert.equal(hooks.search.free.keyOptional,true)
   let calls = 0
   await withFetch(async()=>{ calls++; return json(npmData) },async()=>{
@@ -318,9 +318,9 @@ test('Bing 结果解包跳转链接并返回真实来源', async () => {
   })
 })
 
-test('19 个密钥来源均默认关闭，注册为独立搜索 API 且要求密钥', async () => {
+test('20 个密钥来源均默认关闭，注册为独立搜索 API 且要求密钥', async () => {
   const hooks=await FreeSearchPlugin({}, {enabled:[]})
-  const keyed=['brave','zhipu','serpbase','serper','serply','outcrawl','specstream','tapline','deepseek-tools','perplexity','tinyfish','jina','baidu','doubao','kimi','aliyun','metaso','yuanbao','webz']
+  const keyed=['brave','zhipu','serpbase','serper','serply','outcrawl','specstream','tapline','searchapi','deepseek-tools','perplexity','tinyfish','jina','baidu','doubao','kimi','aliyun','metaso','yuanbao','webz']
   for(const id of keyed){
     assert.equal(hooks.search[id].keyOptional,false,id)
     assert.match(hooks.search[id].keysURL,/^https:\/\//,id)
@@ -369,6 +369,45 @@ for(const [id,mock,check,urlPattern] of keyedCases){
   })
 }
 
+test('SearchApi 使用 Google SERP 接口、时间过滤并解析跳转 token', async()=>{
+  const hooks=await FreeSearchPlugin({},{enabled:[]})
+  const calls=[]
+  await withFetch(async (url,init)=>{
+    calls.push({url:String(url),init})
+    if(String(url).includes('engine=google_resolve'))return json({results:[{id:'0',link:'https://example.com/resolved'}]})
+    return json({organic_results:[
+      {link:'https://www.google.com/goto?url=encrypted',link_token:'TOKEN_A',title:'Wrapped source',snippet:'wrapped snippet',date:'Jan 2, 2026'},
+      {link:'https://example.com/direct',title:'Direct source',snippet:'direct snippet',date:'Jan 3, 2026'},
+    ]})
+  },async()=>{
+    const pages=await hooks.search.searchapi.execute({query:'native fixture',count:2,timeRange:'week',key:'stored-key'},context())
+    assert.equal(pages.length,2)
+    assert.equal(pages[0].url,'https://example.com/resolved')
+    assert.equal(pages[0].age,'2026-01-02')
+    assert.equal(pages[1].url,'https://example.com/direct')
+    assert.equal(pages[1].age,'2026-01-03')
+  })
+  assert.equal(calls.length,2)
+  const search=new URL(calls[0].url)
+  assert.equal(search.searchParams.get('engine'),'google')
+  assert.equal(search.searchParams.get('num'),'2')
+  assert.equal(search.searchParams.get('hl'),'en')
+  assert.equal(search.searchParams.get('gl'),'us')
+  assert.equal(search.searchParams.get('time_period'),'last_week')
+  assert.equal(calls[0].init.headers.authorization,'Bearer stored-key')
+  const resolve=new URL(calls[1].url)
+  assert.equal(resolve.searchParams.get('engine'),'google_resolve')
+  assert.deepEqual(JSON.parse(calls[1].init.body).results,[{link_token:'TOKEN_A',id:'0'}])
+
+  await withFetch(async (url)=>{
+    if(String(url).includes('engine=google_resolve'))return new Response('resolve unavailable',{status:500})
+    return json({organic_results:[{link:'https://www.google.com/goto?url=fallback',link_token:'TOKEN_B',title:'Fallback',snippet:'kept'}]})
+  },async()=>{
+    const pages=await hooks.search.searchapi.execute({query:'native fixture fallback',count:1,key:'stored-key'},context())
+    assert.equal(pages[0].url,'https://www.google.com/goto?url=fallback')
+  })
+})
+
 test('Tapline 时间过滤映射为 freshness，密钥只走请求头', async () => {
   const hooks=await FreeSearchPlugin({}, {enabled:[]})
   let request=null
@@ -381,6 +420,32 @@ test('Tapline 时间过滤映射为 freshness，密钥只走请求头', async ()
   assert.equal(u.searchParams.get('query'),'tapline time')
   assert.equal(request.headers['X-API-Key'],'stored-key')
   assert.ok(!request.url.includes('stored-key'))
+})
+
+test('Exa 免密钥 MCP 结果按请求的时间窗过滤', async () => {
+  const hooks=await FreeSearchPlugin({}, {enabled:['exa']})
+  const fresh=new Date().toISOString().slice(0,10)
+  const body=text=>JSON.stringify({jsonrpc:'2.0',id:1,result:{content:[{type:'text',text}]}})
+  const content=`Title: Old\nURL: https://example.com/old\nPublished: 2020-01-01\nHighlights:\nold\n\nTitle: Fresh\nURL: https://example.com/fresh\nPublished: ${fresh}\nHighlights:\nfresh`
+  await withFetch(async()=>new Response(body(content),{headers:{'content-type':'application/json'}}),async()=>{
+    const pages=await hooks.search.exa.execute({query:'exa time window',count:5,key:'',timeRange:'week'},context())
+    assert.deepEqual(pages.map(x=>x.url),['https://example.com/fresh'])
+  })
+  await withFetch(async()=>new Response(body(content),{headers:{'content-type':'application/json'}}),async()=>{
+    const pages=await hooks.search.exa.execute({query:'exa no time window',count:5,key:''},context())
+    assert.deepEqual(pages.map(x=>x.url),['https://example.com/old','https://example.com/fresh'])
+  })
+})
+
+test('HTTP 429 错误带 Retry-After 提示', async () => {
+  const get=await FreeSearchPlugin({}, {enabled:['openlibrary']})
+  await withFetch(async()=>new Response('rate limited',{status:429,headers:{'retry-after':'33'}}),async()=>{
+    await assert.rejects(get.search.openlibrary.execute({query:'retry after get',count:1,key:''},context()),/HTTP 429 retry-after: 33s/)
+  })
+  const post=await FreeSearchPlugin({}, {enabled:[]})
+  await withFetch(async()=>new Response('rate limited',{status:429,headers:{'retry-after':'Wed, 21 Oct 2026 07:28:00 GMT'}}),async()=>{
+    await assert.rejects(post.search.serper.execute({query:'retry after post',count:1,key:'retry-after-post-key'},context()),/HTTP 429 retry-after: Wed, 21 Oct 2026 07:28:00 GMT/)
+  })
 })
 
 test('DeepSeek 质量分原样透传，可选最低分过滤且过滤为空时明确报错', async () => {

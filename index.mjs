@@ -8,7 +8,7 @@ import { join } from 'node:path'
 // Independent Magpie/OpenCode implementation inspired by dsh-free-search (MIT).
 // Options are supplied through magpie plugin options or the bundled settings page.
 const FREE_ENGINES = ['bing', 'ddg', 'ddg-lite', 'searxng', 'wikipedia', 'github', 'hackernews', 'npm', 'pypi', 'hex', 'openlibrary', 'crossref', 'arxiv', 'anysearch', 'tavily', 'firecrawl', 'you', 'exa', 'parallel', 'keenable']
-const KEY_ENGINES = ['brave', 'zhipu', 'serpbase', 'serper', 'serply', 'outcrawl', 'specstream', 'tapline', 'deepseek-tools', 'perplexity', 'tinyfish', 'jina', 'baidu', 'doubao', 'kimi', 'aliyun', 'metaso', 'yuanbao', 'webz']
+const KEY_ENGINES = ['brave', 'zhipu', 'serpbase', 'serper', 'serply', 'outcrawl', 'specstream', 'tapline', 'searchapi', 'deepseek-tools', 'perplexity', 'tinyfish', 'jina', 'baidu', 'doubao', 'kimi', 'aliyun', 'metaso', 'yuanbao', 'webz']
 const ENGINES = [...FREE_ENGINES, ...KEY_ENGINES]
 const AGGREGATE_ENGINES = FREE_ENGINES
 const REQUIRED_KEY = new Set(KEY_ENGINES)
@@ -19,9 +19,9 @@ const ZHIPU_ENGINES = ['search_std', 'search_pro', 'search_pro_sogou', 'search_p
 const METASO_SCOPES = ['webpage', 'document', 'scholar']
 const SEARCH_PROFILES = ['off', 'fast', 'balanced', 'deep']
 const PROFILE_CEILINGS = { fast: 1, balanced: 3, deep: 6 }
-const NAMES = {bing:'Bing',ddg:'DuckDuckGo', 'ddg-lite':'DuckDuckGo Lite',searxng:'SearXNG',wikipedia:'Wikipedia',github:'GitHub',hackernews:'Hacker News',npm:'npm',pypi:'PyPI',hex:'Hex.pm',openlibrary:'Open Library',crossref:'Crossref',arxiv:'arXiv',anysearch:'AnySearch',tavily:'Tavily',firecrawl:'Firecrawl',you:'You.com',exa:'Exa',parallel:'Parallel',keenable:'Keenable',brave:'Brave Search',zhipu:'智谱 Web Search',serpbase:'SerpBase',serper:'Serper',serply:'Serply',outcrawl:'Outcrawl',specstream:'SpecStream',tapline:'Tapline','deepseek-tools':'DeepSeek 原生搜索',perplexity:'Perplexity',tinyfish:'TinyFish',jina:'Jina Search',baidu:'百度千帆 AI 搜索',doubao:'豆包联网搜索',kimi:'Kimi 联网搜索',aliyun:'阿里云百炼搜索',metaso:'秘塔搜索',yuanbao:'腾讯元宝搜索',webz:'Webz.io 新闻搜索'}
+const NAMES = {bing:'Bing',ddg:'DuckDuckGo', 'ddg-lite':'DuckDuckGo Lite',searxng:'SearXNG',wikipedia:'Wikipedia',github:'GitHub',hackernews:'Hacker News',npm:'npm',pypi:'PyPI',hex:'Hex.pm',openlibrary:'Open Library',crossref:'Crossref',arxiv:'arXiv',anysearch:'AnySearch',tavily:'Tavily',firecrawl:'Firecrawl',you:'You.com',exa:'Exa',parallel:'Parallel',keenable:'Keenable',brave:'Brave Search',zhipu:'智谱 Web Search',serpbase:'SerpBase',serper:'Serper',serply:'Serply',outcrawl:'Outcrawl',specstream:'SpecStream',tapline:'Tapline',searchapi:'SearchApi', 'deepseek-tools':'DeepSeek 原生搜索',perplexity:'Perplexity',tinyfish:'TinyFish',jina:'Jina Search',baidu:'百度千帆 AI 搜索',doubao:'豆包联网搜索',kimi:'Kimi 联网搜索',aliyun:'阿里云百炼搜索',metaso:'秘塔搜索',yuanbao:'腾讯元宝搜索',webz:'Webz.io 新闻搜索'}
 const KEYED = new Set(['anysearch','tavily','firecrawl','you','exa','parallel','keenable',...KEY_ENGINES])
-const KEY_URLS = {anysearch:'https://www.anysearch.com/',tavily:'https://app.tavily.com/',firecrawl:'https://www.firecrawl.dev/',you:'https://you.com/platform/api-keys',exa:'https://dashboard.exa.ai/api-keys',parallel:'https://platform.parallel.ai/',keenable:'https://keenable.ai/',brave:'https://api-dashboard.search.brave.com',zhipu:'https://bigmodel.cn/apikey/platform',serpbase:'https://serpbase.dev',serper:'https://serper.dev',serply:'https://serply.io',outcrawl:'https://outcrawl.ai',specstream:'https://specstream.ai/signup',tapline:'https://tapline.sh','deepseek-tools':'https://platform.deepseek.com/api_keys',perplexity:'https://www.perplexity.ai/settings/api',tinyfish:'https://agent.tinyfish.ai/api-keys',jina:'https://jina.ai',baidu:'https://console.bce.baidu.com/qianfan/overview',doubao:'https://console.volcengine.com/search-infinity/web-search',kimi:'https://platform.moonshot.cn/console/api-keys',aliyun:'https://bailian.console.aliyun.com/',metaso:'https://metaso.cn/api',yuanbao:'https://console.cloud.tencent.com/wsapi',webz:'https://app.webz.io/login/signup'}
+const KEY_URLS = {anysearch:'https://www.anysearch.com/',tavily:'https://app.tavily.com/',firecrawl:'https://www.firecrawl.dev/',you:'https://you.com/platform/api-keys',exa:'https://dashboard.exa.ai/api-keys',parallel:'https://platform.parallel.ai/',keenable:'https://keenable.ai/',brave:'https://api-dashboard.search.brave.com',zhipu:'https://bigmodel.cn/apikey/platform',serpbase:'https://serpbase.dev',serper:'https://serper.dev',serply:'https://serply.io',outcrawl:'https://outcrawl.ai',specstream:'https://specstream.ai/signup',tapline:'https://tapline.sh',searchapi:'https://www.searchapi.io/','deepseek-tools':'https://platform.deepseek.com/api_keys',perplexity:'https://www.perplexity.ai/settings/api',tinyfish:'https://agent.tinyfish.ai/api-keys',jina:'https://jina.ai',baidu:'https://console.bce.baidu.com/qianfan/overview',doubao:'https://console.volcengine.com/search-infinity/web-search',kimi:'https://platform.moonshot.cn/console/api-keys',aliyun:'https://bailian.console.aliyun.com/',metaso:'https://metaso.cn/api',yuanbao:'https://console.cloud.tencent.com/wsapi',webz:'https://app.webz.io/login/signup'}
 const DEFAULTS = {
   mode: 'auto',
   searchProfile: 'off',
@@ -55,7 +55,7 @@ const DEFAULTS = {
   deepseekMinScore: 0,
   disabledTools: [],
 }
-const UA = 'magpie-free-search-port/0.9.11 (+https://github.com/stanlylove/magpie-free-search)'
+const UA = 'magpie-free-search-port/0.9.12 (+https://github.com/stanlylove/magpie-free-search)'
 const memory = new Map(), cooling = new Map(), documents = new Map()
 // Magpie accepts JSON Schema directly. Avoid Bun's implicit network install of
 // @opencode-ai/plugin when loading an unpacked local folder (20s host deadline).
@@ -508,13 +508,17 @@ function extractMainHtml(html) {
     return null
   }
 }
+function retryAfterHint(res) {
+  const value=String(res?.headers?.get?.('retry-after')??'').trim()
+  return value?` retry-after: ${/^\d+$/.test(value)?`${value}s`:value}`:''
+}
 async function request(url, signal, { json = false, timeout = 10000, headers = {}, redirect = 'follow' } = {}) {
   const ctrl = new AbortController(); const timer = setTimeout(() => ctrl.abort(), timeout)
   const abort = () => ctrl.abort(); signal?.addEventListener('abort', abort, { once:true })
   if(signal?.aborted)ctrl.abort()
   try {
     const res = await fetch(url, { signal: ctrl.signal, redirect, headers: { 'User-Agent':UA, ...headers } })
-    if (!res.ok) throw Object.assign(Error(`HTTP ${res.status}`),{status:res.status})
+    if (!res.ok) throw Object.assign(Error(`HTTP ${res.status}${retryAfterHint(res)}`),{status:res.status,retryAfter:res.headers.get('retry-after')||''})
     const data = await readLimited(res,2_000_000)
     return json ? JSON.parse(data) : data
   } finally { clearTimeout(timer); signal?.removeEventListener('abort', abort) }
@@ -525,7 +529,7 @@ async function postJson(url, body, signal, headers = {}, timeout = 12000) {
   if(signal?.aborted)ctrl.abort()
   try {
     const res = await fetch(url, { method:'POST', redirect:'error', signal:ctrl.signal, headers:{ 'content-type':'application/json', accept:'application/json, text/event-stream', 'User-Agent':UA, ...headers }, body:JSON.stringify(body) })
-    if (!res.ok) throw Object.assign(Error(`HTTP ${res.status}`),{status:res.status})
+    if (!res.ok) throw Object.assign(Error(`HTTP ${res.status}${retryAfterHint(res)}`),{status:res.status,retryAfter:res.headers.get('retry-after')||''})
     const raw = await readLimited(res,2_000_000)
     try { return JSON.parse(raw) } catch {
       for (const line of raw.split(/\r?\n/)) if (line.startsWith('data:')) { try { const v=JSON.parse(line.slice(5).trim()); if(v.result || v.error) return v } catch {} }
@@ -541,11 +545,18 @@ const qualitySuffix = x => { const parts=[]; if(Number.isFinite(x?.score))parts.
 const parseHtml = (html, re) => [...html.matchAll(re)].map(m => ({ url: m[1]?.replace(/&amp;/g,'&'), title:text(m[2]), snippet:text(m[3] || '') }))
 const RANGE_DAYS = {day:1,week:7,month:30,year:365}
 const keyDays = timeRange => RANGE_DAYS[timeRange]
+const withinTimeWindow = (value, timeRange) => {
+  const days=keyDays(timeRange)
+  if(!days)return true
+  const stamp=Date.parse(String(value??''))
+  return !Number.isFinite(stamp)||stamp>=Date.now()-(days+1)*86400000
+}
 function sinceDate(timeRange, offset = 0) { const days = keyDays(timeRange); return days ? new Date(Date.now() - (days + offset) * 86400000).toISOString().slice(0, 10) : '' }
 const requireKey = (engine, key) => {
   if (key) return key
   throw Error(`${NAMES[engine]} requires an API key. Add it in Magpie Settings > Models > Web search > Search APIs.`)
 }
+const localDateOf = date => `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')}`
 const dateOf = value => {
   const text = String(value ?? '').trim()
   const normalized = text.replace(/\//g, '-')
@@ -568,7 +579,7 @@ const dateOf = value => {
     return date.toISOString().slice(0, 10)
   }
   const parsed = Date.parse(text)
-  if (Number.isFinite(parsed)) return new Date(parsed).toISOString().slice(0, 10)
+  if (Number.isFinite(parsed)) return localDateOf(new Date(parsed))
   return ''
 }
 const hostOf = value => {
@@ -580,6 +591,24 @@ function jsonValue(value) {
 }
 function directBingUrl(raw) {
   try {const u=new URL(raw);if(!/(^|\.)bing\.com$/i.test(u.hostname)||u.pathname!=='/ck/a')return raw;const encoded=u.searchParams.get('u');if(!encoded)return raw;const b64=(encoded.startsWith('a1')?encoded.slice(2):encoded).replace(/-/g,'+').replace(/_/g,'/');const value=Buffer.from(b64,'base64').toString('utf8');return /^https?:\/\//i.test(value)?value:raw}catch{return raw}
+}
+async function resolveSearchapiLinks(items, key, signal) {
+  const pending=[]
+  items.forEach((item,index)=>{const token=typeof item?.link_token==='string'?item.link_token.trim():'';if(token)pending.push({link_token:token,id:String(index)})})
+  if(!pending.length)return new Map()
+  let data
+  try {
+    data=await postJson('https://www.searchapi.io/api/v1/search?engine=google_resolve',{engine:'google_resolve',results:pending},signal,{authorization:`Bearer ${key}`,accept:'application/json'},15000)
+  } catch(error) {
+    if(signal?.aborted)throw error
+    return new Map()
+  }
+  const resolved=new Map()
+  for(const row of Array.isArray(data?.results)?data.results:[]) {
+    const index=Number(row?.id),link=String(row?.link??'').trim()
+    if(Number.isInteger(index)&&link&&row?.error===undefined)resolved.set(index,link)
+  }
+  return resolved
 }
 async function run(engine, q, o, signal, timeRange, key = '') {
   const e = encodeURIComponent(q)
@@ -684,7 +713,8 @@ async function run(engine, q, o, signal, timeRange, key = '') {
     const d=await postJson('https://mcp.exa.ai/mcp',{jsonrpc:'2.0',id:Date.now(),method:'tools/call',params:{name:'web_search_exa',arguments:{query:q,numResults:Math.min(Number(o.maxResults)||8,10)}}},signal)
     if(d.error || d.result?.isError) throw Error(`Exa MCP: ${d.error?.message||'tool error'}`)
     const content=(d.result?.content||[]).filter(x=>x.type==='text').map(x=>x.text).join('\n')
-    return content.split(/\n(?=Title:)/).map(block=>({title:block.match(/^Title: (.+)$/m)?.[1],url:block.match(/^URL: (\S+)$/m)?.[1],snippet:block.split(/^Highlights:$/m)[1]?.trim(),date:block.match(/^Published: (\d{4}-\d{2}-\d{2}[^\n]*)/m)?.[1]}))
+    const rows=content.split(/\n(?=Title:)/).map(block=>({title:block.match(/^Title: (.+)$/m)?.[1],url:block.match(/^URL: (\S+)$/m)?.[1],snippet:block.split(/^Highlights:$/m)[1]?.trim(),date:block.match(/^Published: (\d{4}-\d{2}-\d{2}[^\n]*)/m)?.[1]}))
+    return timeRange?rows.filter(x=>withinTimeWindow(x.date,timeRange)):rows
   }
   if (engine === 'parallel') {
     if(key){const d=await postJson('https://api.parallel.ai/v1/search',{objective:q,search_queries:[q],mode:'fast',advanced_settings:{max_results:o.maxResults}},signal,{'x-api-key':key});return(d.results||[]).map(x=>({url:x.url,title:x.title,snippet:(x.excerpts||[]).join(' '),date:x.publish_date}))}
@@ -760,6 +790,30 @@ async function run(engine, q, o, signal, timeRange, key = '') {
     if(freshness)u.searchParams.set('freshness',freshness)
     const d=await request(u.href,signal,{json:true,redirect:'error',timeout:15000,headers:{accept:'application/json','X-API-Key':key}})
     return (d.results||[]).map(x=>({url:x.url,title:x.title,snippet:x.description,date:dateOf(x.published_at)}))
+  }
+  if (engine === 'searchapi') {
+    key=requireKey(engine,key)
+    const u=new URL('https://www.searchapi.io/api/v1/search')
+    u.searchParams.set('engine','google')
+    u.searchParams.set('q',q)
+    u.searchParams.set('num',String(Math.min(Math.max(o.maxResults,1),10)))
+    u.searchParams.set('hl',isZh(q)?'zh-CN':'en')
+    u.searchParams.set('gl',isZh(q)?'cn':'us')
+    const timePeriod={day:'last_day',week:'last_week',month:'last_month',year:'last_year'}[timeRange]
+    if(timePeriod)u.searchParams.set('time_period',timePeriod)
+    let d
+    try {
+      d=await request(u.href,signal,{json:true,redirect:'error',timeout:30000,headers:{authorization:`Bearer ${key}`,accept:'application/json'}})
+    } catch(error) {
+      if(error?.status===401)throw Error('SearchApi API key is invalid (HTTP 401); update it in Magpie Settings > Models > Web search > Search APIs.')
+      if(error?.status===402)throw Error('SearchApi account has no requests left (HTTP 402)')
+      if(error?.status===429)throw Error(`SearchApi rate limited: ${error.message}`)
+      throw error
+    }
+    if(typeof d?.error==='string'&&d.error&&!/didn't return any results/i.test(d.error))throw Error(`SearchApi error: ${d.error.slice(0,200)}`)
+    const items=Array.isArray(d?.organic_results)?d.organic_results:[]
+    const resolved=await resolveSearchapiLinks(items,key,signal)
+    return items.map((x,index)=>({url:resolved.get(index)||x?.link,title:x?.title,snippet:x?.snippet,date:dateOf(x?.date)})).filter(x=>x.url)
   }
   if (engine === 'deepseek-tools') {
     key=requireKey(engine,key)
@@ -893,9 +947,9 @@ async function fetchPublicPage(url,o,signal) {
     for(let i=0;i<4;i++) {
       if(blocked(u.href,o))throw Error('Domain blocked')
       await assertPublicHost(u)
-      const r=await fetch(u.href,{signal:ctrl.signal,redirect:'manual',headers:{'User-Agent':'Mozilla/5.0 (compatible; MagpieFreeSearch/0.9.11; +https://github.com/stanlylove/magpie-free-search)'}})
+      const r=await fetch(u.href,{signal:ctrl.signal,redirect:'manual',headers:{'User-Agent':'Mozilla/5.0 (compatible; MagpieFreeSearch/0.9.12; +https://github.com/stanlylove/magpie-free-search)'}})
       if(r.status>=300&&r.status<400) { const location=r.headers.get('location');if(!location)throw Error('Redirect without Location');u=safeUrl(new URL(location,u).href);continue }
-      if(!r.ok)throw Error(`HTTP ${r.status}`)
+      if(!r.ok)throw Object.assign(Error(`HTTP ${r.status}${retryAfterHint(r)}`),{status:r.status,retryAfter:r.headers.get('retry-after')||''})
       if(Number(r.headers.get('content-length')||0)>1000000)throw Error('Page too large')
       if(!/text\/|application\/json|application\/xml/.test(r.headers.get('content-type')||''))throw Error('Only text pages are supported')
       const html=await readLimited(r,1000000)

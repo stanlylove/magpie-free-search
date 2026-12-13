@@ -2,6 +2,33 @@
 
 本项目的插件版本、Git 标签和 GitHub Release 使用同一个版本号。每条记录同时标注本次同步的上游 `DDDMUC/dsh-free-search` 版本与提交，便于核对移植范围。
 
+## 0.9.12 — 2026-12-13
+
+上游基线：`DDDMUC/dsh-free-search` `1.1.0`（提交 `1402628`）
+
+### 新增
+
+- 移植 SearchApi（`searchapi`）独立需密钥来源：`GET https://www.searchapi.io/api/v1/search`，Bearer 鉴权，支持 `last_day` / `last_week` / `last_month` / `last_year` 时间过滤，单次最多 10 条。
+- 移植 Google 跳转 token 解析：搜索结果带 `link_token` 时调用免费 `google_resolve` 接口还原真实目标地址；解析失败、超时或返回错误时保留原链接，不阻断搜索。
+- SearchApi 默认关闭，不进入聚合、回退链或语言池；缺少密钥时在请求前失败。
+
+### 修复
+
+- 移植 Exa 免密钥 MCP 时间窗修复：接口本身没有日期参数，现在会在返回前丢弃明确超出 `day` / `week` / `month` / `year` 窗口的 `Published` 结果；日期仅精确到天时保留一天余量。
+- `request()`、`postJson()` 与网页抓取在 HTTP 错误中附带 `Retry-After`，例如 `HTTP 429 retry-after: 33s` 或 HTTP 日期原样透传；不会在单次工具调用内自动等待重试。
+
+### 兼容性核对
+
+- 上游 `1.1.0` 的深度研究扩展、DSH 活动面板、外部研究器、扩展安装器、俄语界面、按凭据层级重排的设置页，以及 OpenAlex / Semantic Scholar 可选密钥不属于 Magpie `search` hook 所需能力，未移植。
+- 现有 20 个免密钥来源、搜索强度、缓存、密钥隔离、SSRF 拦截、响应大小和超时限制保持不变。
+- 40 个独立来源、41 个原生入口、11 个扩展工具；没有新增运行时依赖。
+
+### 验证
+
+- `node --check index.mjs`、`node --check page/app.js`：通过。
+- `node --test test.mjs`：76 项全部通过，0 失败；新增 SearchApi 请求 / token 解析回退、Exa 时间窗和 `Retry-After` 用例。
+- `git diff --check`：无空白错误。
+
 ## 0.9.11 — 2026-12-12
 
 上游基线：`DDDMUC/dsh-free-search` `1.0.9`（提交 `78c7895`）
