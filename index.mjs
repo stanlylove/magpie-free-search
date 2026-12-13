@@ -1,5 +1,5 @@
 import { lookup } from 'node:dns/promises'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { isIP } from 'node:net'
 import { copyFileSync, existsSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -55,7 +55,7 @@ const DEFAULTS = {
   deepseekMinScore: 0,
   disabledTools: [],
 }
-const UA = 'magpie-free-search-port/0.9.13 (+https://github.com/stanlylove/magpie-free-search)'
+const UA = 'magpie-free-search-port/0.9.14 (+https://github.com/stanlylove/magpie-free-search)'
 const memory = new Map(), cooling = new Map(), documents = new Map()
 // Magpie accepts JSON Schema directly. Avoid Bun's implicit network install of
 // @opencode-ai/plugin when loading an unpacked local folder (20s host deadline).
@@ -947,7 +947,7 @@ async function fetchPublicPage(url,o,signal) {
     for(let i=0;i<4;i++) {
       if(blocked(u.href,o))throw Error('Domain blocked')
       await assertPublicHost(u)
-      const r=await fetch(u.href,{signal:ctrl.signal,redirect:'manual',headers:{'User-Agent':'Mozilla/5.0 (compatible; MagpieFreeSearch/0.9.13; +https://github.com/stanlylove/magpie-free-search)'}})
+      const r=await fetch(u.href,{signal:ctrl.signal,redirect:'manual',headers:{'User-Agent':'Mozilla/5.0 (compatible; MagpieFreeSearch/0.9.14; +https://github.com/stanlylove/magpie-free-search)'}})
       if(r.status>=300&&r.status<400) { const location=r.headers.get('location');if(!location)throw Error('Redirect without Location');u=safeUrl(new URL(location,u).href);continue }
       if(!r.ok)throw Object.assign(Error(`HTTP ${r.status}${retryAfterHint(r)}`),{status:r.status,retryAfter:r.headers.get('retry-after')||''})
       if(Number(r.headers.get('content-length')||0)>1000000)throw Error('Page too large')
@@ -1133,15 +1133,35 @@ export function pluginStillEnabled({ configDir = magpieConfigDir() } = {}) {
   })
   return mine.length === 0 || mine.some(row => row.off !== true)
 }
+// A host is replaced whenever the plugin list changes, and the old one may
+// outlive the new one by minutes while its calls finish. The token file says
+// which host loaded last: an exiting host removes the MCP row only when it is
+// still the current one, so a retiring host never deletes what its successor
+// has just restored.
+const HOST_TOKEN_FILE = 'magpie-free-search.host.json'
+let hostToken = ''
 let exitCleanupInstalled = false
+function claimHostToken(configDir) {
+  hostToken = randomUUID()
+  try { writeFileSync(join(configDir, HOST_TOKEN_FILE), JSON.stringify({ token: hostToken, pid: process.pid }), 'utf8') } catch {}
+}
+function stillCurrentHost(configDir) {
+  try {
+    const held = JSON.parse(readFileSync(join(configDir, HOST_TOKEN_FILE), 'utf8'))
+    return held?.token === hostToken
+  } catch { return false }
+}
 // Magpie keeps a turned-off plugin's Library server and stops its host, so no
 // plugin code runs afterwards. The host exits when the plugin list changes, and
 // a sync exit handler is the one moment left to take the row out.
-function installExitCleanup() {
+function installExitCleanup(configDir) {
   if (exitCleanupInstalled || process.env.NODE_TEST_CONTEXT) return
   exitCleanupInstalled = true
   process.on('exit', () => {
-    try { if (!pluginStillEnabled()) removePluginMcp() } catch {}
+    try {
+      if (!stillCurrentHost(configDir)) return
+      if (!pluginStillEnabled({ configDir })) removePluginMcp({ configDir })
+    } catch {}
   })
 }
 function opts(options) { return cfg(options) }
@@ -1196,7 +1216,12 @@ export const FreeSearchPlugin = async (_input, options) => {
   }
   const enabledTools=options?.extraTools===true?Object.fromEntries(Object.entries(tools).filter(([id])=>!o.disabledTools.includes(id))):undefined
   if (enabledTools && Object.keys(enabledTools).length > 0 && !process.env.NODE_TEST_CONTEXT) {
-    try { ensurePluginMcp(); installExitCleanup() } catch {}
+    try {
+      const configDir = magpieConfigDir()
+      claimHostToken(configDir)
+      ensurePluginMcp({ configDir })
+      installExitCleanup(configDir)
+    } catch {}
   } else if (!process.env.NODE_TEST_CONTEXT) {
     // Extra tools off: a row added by an earlier enable would otherwise stay
     // in the Library and point at a server that no longer lists anything.

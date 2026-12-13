@@ -1,8 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { spawn, spawnSync } from 'node:child_process'
 import { ensurePluginMcp, FreeSearchPlugin, pluginStillEnabled, removePluginMcp } from './index.mjs'
 
 const context = () => ({ abort: new AbortController().signal })
@@ -19,7 +20,7 @@ test('Magpie 只声明 settings 面板，不注册独立插件页面', () => {
   assert.match(p.magpie.summary.zh, /20/)
   assert.ok(Buffer.byteLength(p.magpie.summary.zh, 'utf8') <= 300)
   assert.ok(p.magpie.summary.en)
-assert.equal(p.version, '0.9.13')
+assert.equal(p.version, '0.9.14')
   assert.equal(p.magpie.panels[0].slot, 'settings')
   assert.equal(p.magpie.panels[0].file, 'page/index.html')
   assert.equal(p.magpie.page, undefined)
@@ -956,6 +957,77 @@ test('扩展工具关闭时加载插件会清掉上次留下的本插件 MCP', a
     assert.equal(JSON.parse(readFileSync(join(dir,'library.json'),'utf8')).mcp.length,1)
   } finally {
     for(const k of keys) if(saved[k]===undefined) delete process.env[k]; else process.env[k]=saved[k]
+    rmSync(dir,{recursive:true,force:true})
+  }
+})
+
+test('宿主重启时旧进程退出不会删掉新进程补回的 MCP 记录', () => {
+  const dir=mkdtempSync(join(tmpdir(),'magpie-free-search-host-race-'))
+  const script=join(dir,'host.mjs')
+  try {
+    writeFileSync(join(dir,'gateway.json'),JSON.stringify({addr:'127.0.0.1:3425'}))
+    writeFileSync(join(dir,'library.json'),JSON.stringify({mcp:[],pluginsOffered:['magpie-free-search-port']}))
+    writeFileSync(join(dir,'plugins.json'),JSON.stringify({plugins:[{spec:'https://github.com/stanlylove/magpie-free-search'}]}))
+    writeFileSync(script,`
+import { FreeSearchPlugin } from ${JSON.stringify(new URL('./index.mjs',import.meta.url).href)}
+const mode=process.argv[2]
+await FreeSearchPlugin({}, { extraTools: true })
+if(mode==='hold') setTimeout(()=>{}, 5000)
+`)
+    const run=(mode)=>spawnSync(process.execPath,[script,mode],{env:{...process.env,MAGPIE_CONFIG_DIR:dir,NODE_TEST_CONTEXT:''},encoding:'utf8',timeout:20000})
+    assert.equal(run('first').status,0)
+    const first=JSON.parse(readFileSync(join(dir,'magpie-free-search.host.json'),'utf8'))
+    assert.ok(first.token)
+    assert.equal(JSON.parse(readFileSync(join(dir,'library.json'),'utf8')).mcp.length,1)
+
+    assert.equal(run('second').status,0)
+    const second=JSON.parse(readFileSync(join(dir,'magpie-free-search.host.json'),'utf8'))
+    assert.notEqual(second.token,first.token)
+    writeFileSync(join(dir,'magpie-free-search.host.json'),JSON.stringify(second))
+    assert.equal(JSON.parse(readFileSync(join(dir,'library.json'),'utf8')).mcp.length,1)
+
+    writeFileSync(join(dir,'plugins.json'),JSON.stringify({plugins:[{spec:'https://github.com/stanlylove/magpie-free-search',off:true}]}))
+    assert.equal(run('third').status,0)
+    assert.equal(JSON.parse(readFileSync(join(dir,'library.json'),'utf8')).mcp.length,0)
+  } finally {
+    rmSync(dir,{recursive:true,force:true})
+  }
+})
+
+test('旧宿主延迟退出时不会删掉新宿主补回的记录', async () => {
+  const dir=mkdtempSync(join(tmpdir(),'magpie-free-search-host-late-'))
+  const script=join(dir,'host.mjs')
+  try {
+    writeFileSync(join(dir,'gateway.json'),JSON.stringify({addr:'127.0.0.1:3425'}))
+    writeFileSync(join(dir,'library.json'),JSON.stringify({mcp:[],pluginsOffered:['magpie-free-search-port']}))
+    writeFileSync(join(dir,'plugins.json'),JSON.stringify({plugins:[{spec:'https://github.com/stanlylove/magpie-free-search'}]}))
+    writeFileSync(script,`
+import { FreeSearchPlugin } from ${JSON.stringify(new URL('./index.mjs',import.meta.url).href)}
+await FreeSearchPlugin({}, { extraTools: true })
+if(process.argv[2]==='hold') setTimeout(()=>{}, 20000)
+`)
+    const env={...process.env,MAGPIE_CONFIG_DIR:dir,NODE_TEST_CONTEXT:''}
+    const oldHost=spawn(process.execPath,[script,'hold'],{env,stdio:'ignore'})
+    try {
+      const tokenFile=join(dir,'magpie-free-search.host.json')
+      const deadline=Date.now()+8000
+      while(!existsSync(tokenFile) && Date.now()<deadline) await new Promise(r=>setTimeout(r,50))
+      assert.ok(existsSync(tokenFile),'the old host never loaded')
+      const oldToken=JSON.parse(readFileSync(tokenFile,'utf8')).token
+
+      const fresh=spawnSync(process.execPath,[script,'once'],{env,encoding:'utf8',timeout:20000})
+      assert.equal(fresh.status,0,fresh.stderr)
+      const newToken=JSON.parse(readFileSync(tokenFile,'utf8')).token
+      assert.notEqual(newToken,oldToken)
+      assert.equal(JSON.parse(readFileSync(join(dir,'library.json'),'utf8')).mcp.length,1)
+
+      oldHost.kill('SIGTERM')
+      await new Promise(resolve=>oldHost.once('exit',resolve))
+      assert.equal(JSON.parse(readFileSync(join(dir,'library.json'),'utf8')).mcp.length,1)
+    } finally {
+      if(oldHost.exitCode===null && oldHost.signalCode===null) oldHost.kill()
+    }
+  } finally {
     rmSync(dir,{recursive:true,force:true})
   }
 })

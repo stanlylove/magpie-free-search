@@ -2,7 +2,7 @@
 
 通过 Magpie 原生 `search` hook 注册 **40 个独立搜索来源**和 **1 个聚合来源**，共 41 个搜索入口。无需为 Agent 配置 MCP，也不会改写 Magpie 已有的搜索设置。
 
-当前版本：`0.9.13`。最近同步的上游基线：[`DDDMUC/dsh-free-search`](https://github.com/DDDMUC/dsh-free-search) `1.1.0`（提交 `1402628`）。完整更新历史见 [`CHANGELOG.md`](CHANGELOG.md)。
+当前版本：`0.9.14`。最近同步的上游基线：[`DDDMUC/dsh-free-search`](https://github.com/DDDMUC/dsh-free-search) `1.1.0`（提交 `1402628`）。完整更新历史见 [`CHANGELOG.md`](CHANGELOG.md)。
 
 - **20 个免密钥来源**：可参与聚合、自动回退和语言池；AnySearch、Tavily、Firecrawl、You.com、Exa、Parallel、Keenable 也接受可选密钥。
 - **20 个需密钥来源**：只作为独立搜索 API 提供，默认关闭，不进入聚合、回退链或语言池；缺少密钥时不会发起请求。
@@ -133,7 +133,7 @@ magpie plugin add /绝对路径/magpie-free-search
 
 Magpie 只接受 ASCII 技术名，因此不修改包名或工具名。启用扩展工具后，插件会检查并补回自己缺失的 Library MCP 记录；写入前保留 `library.json.codex.bak`，不扫描或修改其他插件。
 
-关闭或卸载插件时，本插件会清除自己标记的 MCP 记录（`plugin` 字段为 `magpie-free-search-port`）。卸载由 Magpie 宿主自动移除；关闭插件时，插件在宿主退出前同步清理，并以下次加载时的兜底清理覆盖宿主直接结束进程的情况。同名但无本插件标记的用户自建服务器不会被删除；插件状态无法读取或条目无法识别时一律保留，不做猜测性删除。
+关闭或卸载插件时，本插件会清除自己标记的 MCP 记录（`plugin` 字段为 `magpie-free-search-port`）。卸载由 Magpie 宿主自动移除；关闭插件时，插件在宿主退出前同步清理，并以下次加载时的兜底清理覆盖宿主直接结束进程的情况。每次宿主加载都会写入 `magpie-free-search.host.json` 令牌，被替换的旧宿主不会删除新宿主补回的记录。同名但无本插件标记的用户自建服务器不会被删除；插件状态无法读取或条目无法识别时一律保留，不做猜测性删除。
 
 ## 安全与限制
 
