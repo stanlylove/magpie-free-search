@@ -55,7 +55,7 @@ const DEFAULTS = {
   deepseekMinScore: 0,
   disabledTools: [],
 }
-const UA = 'magpie-free-search-port/0.10.0 (+https://github.com/stanlylove/magpie-free-search)'
+const UA = 'magpie-free-search-port/0.10.1 (+https://github.com/stanlylove/magpie-free-search)'
 const memory = new Map(), cooling = new Map(), documents = new Map()
 // Magpie accepts JSON Schema directly. Avoid Bun's implicit network install of
 // @opencode-ai/plugin when loading an unpacked local folder (20s host deadline).
@@ -947,7 +947,7 @@ async function fetchPublicPage(url,o,signal) {
     for(let i=0;i<4;i++) {
       if(blocked(u.href,o))throw Error('Domain blocked')
       await assertPublicHost(u)
-      const r=await fetch(u.href,{signal:ctrl.signal,redirect:'manual',headers:{'User-Agent':'Mozilla/5.0 (compatible; MagpieFreeSearch/0.10.0; +https://github.com/stanlylove/magpie-free-search)'}})
+      const r=await fetch(u.href,{signal:ctrl.signal,redirect:'manual',headers:{'User-Agent':'Mozilla/5.0 (compatible; MagpieFreeSearch/0.10.1; +https://github.com/stanlylove/magpie-free-search)'}})
       if(r.status>=300&&r.status<400) { const location=r.headers.get('location');if(!location)throw Error('Redirect without Location');u=safeUrl(new URL(location,u).href);continue }
       if(!r.ok)throw Object.assign(Error(`HTTP ${r.status}${retryAfterHint(r)}`),{status:r.status,retryAfter:r.headers.get('retry-after')||''})
       if(Number(r.headers.get('content-length')||0)>1000000)throw Error('Page too large')
@@ -1053,14 +1053,19 @@ function magpieConfigDir(env = process.env) {
 }
 // Writes library.json whole, after keeping the previous copy as
 // library.json.codex.bak. Returns null on success, or the error message.
+// Magpie may hold the .bak open, so a refused backup is not fatal: the write
+// still goes ahead, and the previous copy is kept under a numbered name.
 function saveLibrary(file, library) {
   const text = `${JSON.stringify(library, null, 2)}\n`
   const temp = `${file}.${process.pid}.${Date.now()}.tmp`
   try {
-    copyFileSync(file, `${file}.codex.bak`)
+    const backup = `${file}.codex.bak`
+    try { copyFileSync(file, backup) } catch {
+      try { copyFileSync(file, `${backup}.${process.pid}.${Date.now()}`) } catch {}
+    }
     const mode = statSync(file).mode
     writeFileSync(temp, text, { encoding: 'utf8', mode })
-    try { renameSync(temp, file) } catch { copyFileSync(temp, file); rmSync(temp, { force: true }) }
+    try { renameSync(temp, file) } catch { writeFileSync(file, text, { encoding: 'utf8', mode }); rmSync(temp, { force: true }) }
     return null
   } catch (error) {
     try { rmSync(temp, { force: true }) } catch {}
@@ -1078,9 +1083,6 @@ export function ensurePluginMcp({ configDir = magpieConfigDir(), pluginName = PL
   if (!library || typeof library !== 'object' || Array.isArray(library)) return { status: 'library-invalid' }
   const mcp = Array.isArray(library.mcp) ? library.mcp : library.mcp == null ? [] : null
   if (mcp === null) return { status: 'mcp-invalid' }
-  const existing = mcp.find(server => server && server.plugin === pluginName)
-  if (existing) return { status: 'present', name: existing.name }
-  if (mcp.some(server => server && server.name === pluginName)) return { status: 'user-server', name: pluginName }
   let gateway
   try { gateway = JSON.parse(readFileSync(join(configDir, 'gateway.json'), 'utf8')) } catch { return { status: 'gateway-missing' } }
   const addr = String(gateway?.addr || '').trim()
@@ -1088,10 +1090,27 @@ export function ensurePluginMcp({ configDir = magpieConfigDir(), pluginName = PL
   let base
   try { base = new URL(/^https?:\/\//i.test(addr) ? addr : `http://${addr}`) } catch { return { status: 'gateway-invalid' } }
   if (!['http:', 'https:'].includes(base.protocol) || base.username || base.password) return { status: 'gateway-invalid' }
+  const wanted = `${base.origin}/mcp/magpie/tools/${encodeURIComponent(pluginName)}`
+  const existing = mcp.find(server => server && server.plugin === pluginName)
+  if (existing) {
+    // The gateway's address changes with its process, and a row left at an old
+    // one reaches nothing. Only this plugin's own row is rewritten.
+    if (existing.url === wanted) return { status: 'present', name: existing.name }
+    existing.url = wanted
+    const failure = saveLibrary(file, library)
+    if (failure) return { status: 'write-failed', message: failure }
+    return { status: 'updated', name: existing.name, url: wanted }
+  }
+  if (mcp.some(server => server && server.name === pluginName)) return { status: 'user-server', name: pluginName }
   let name = pluginName
   for (let i = 2; mcp.some(server => server?.name === name); i += 1) name = `${pluginName}-plugin${i > 2 ? i : ''}`
-  const entry = { name, transport: 'http', url: `${base.origin}/mcp/magpie/tools/${encodeURIComponent(pluginName)}`, plugin: pluginName, local: true, agents: [] }
+  const entry = { name, transport: 'http', url: wanted, plugin: pluginName, local: true, agents: [] }
   library.mcp = [...mcp, entry]
+  // Magpie adds this row itself once, and records that it did in
+  // pluginsOffered. Writing the same note keeps it from adding a second row
+  // for the same server on its next sync.
+  const offered = Array.isArray(library.pluginsOffered) ? library.pluginsOffered : []
+  if (!offered.includes(pluginName)) library.pluginsOffered = [...offered, pluginName]
   const failure = saveLibrary(file, library)
   if (failure) return { status: 'write-failed', message: failure }
   return { status: 'added', name, url: entry.url }
@@ -1107,8 +1126,12 @@ export function removePluginMcp({ configDir = magpieConfigDir(), pluginName = PL
   if (library.mcp == null) return { status: 'absent' }
   if (!Array.isArray(library.mcp)) return { status: 'mcp-invalid' }
   const mine = library.mcp.filter(server => server && server.plugin === pluginName)
-  if (!mine.length) return { status: 'absent' }
+  const offered = Array.isArray(library.pluginsOffered) ? library.pluginsOffered : []
+  if (!mine.length && !offered.includes(pluginName)) return { status: 'absent' }
   library.mcp = library.mcp.filter(server => !(server && server.plugin === pluginName))
+  // Magpie keeps a plugin's server from coming back while its name is in
+  // pluginsOffered, so a row taken out has to take that note with it.
+  if (offered.includes(pluginName)) library.pluginsOffered = offered.filter(name => name !== pluginName)
   const failure = saveLibrary(file, library)
   if (failure) return { status: 'write-failed', message: failure }
   return { status: 'removed', names: mine.map(server => server.name) }
@@ -1163,6 +1186,18 @@ function installExitCleanup(configDir) {
       if (!pluginStillEnabled({ configDir })) removePluginMcp({ configDir })
     } catch {}
   })
+}
+// Magpie writes library.json whole from the copy it read at start, after the
+// plugin has loaded, so a row added while loading is written over. Checking
+// again for a few seconds puts it back once that write has landed. The timers
+// are unref'd: they never keep the host alive.
+function keepPluginMcp(configDir) {
+  for (const wait of [0, 250, 750, 1500, 3000, 6000, 10000, 20000]) {
+    const timer = setTimeout(() => {
+      try { ensurePluginMcp({ configDir }) } catch {}
+    }, wait)
+    timer.unref?.()
+  }
 }
 function opts(options) { return cfg(options) }
 export const FreeSearchPlugin = async (_input, options) => {
@@ -1221,6 +1256,7 @@ export const FreeSearchPlugin = async (_input, options) => {
       claimHostToken(configDir)
       ensurePluginMcp({ configDir })
       installExitCleanup(configDir)
+      keepPluginMcp(configDir)
     } catch {}
   } else if (!process.env.NODE_TEST_CONTEXT) {
     // Extra tools off: a row added by an earlier enable would otherwise stay

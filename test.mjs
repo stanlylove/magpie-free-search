@@ -20,7 +20,7 @@ test('Magpie 只声明 settings 面板，不注册独立插件页面', () => {
   assert.match(p.magpie.summary.zh, /20/)
   assert.ok(Buffer.byteLength(p.magpie.summary.zh, 'utf8') <= 300)
   assert.ok(p.magpie.summary.en)
-assert.equal(p.version, '0.10.0')
+assert.equal(p.version, '0.10.1')
   assert.equal(p.magpie.panels[0].slot, 'settings')
   assert.equal(p.magpie.panels[0].file, 'page/index.html')
   assert.equal(p.magpie.page, undefined)
@@ -855,7 +855,15 @@ test('扩展工具启用时只补回本插件缺失的 Magpie MCP 记录', () =>
     assert.equal(library.mcp[0].name,'magpie-free-search-port')
     assert.equal(library.mcp[0].url,'http://127.0.0.1:3425/mcp/magpie/tools/magpie-free-search-port')
     assert.equal(library.mcp[0].plugin,'magpie-free-search-port')
+    assert.deepEqual(library.pluginsOffered,['magpie-free-search-port'])
     assert.equal(ensurePluginMcp({configDir:dir}).status,'present')
+
+    writeFileSync(join(dir,'gateway.json'),JSON.stringify({addr:'127.0.0.1:4999'}))
+    const moved=ensurePluginMcp({configDir:dir})
+    assert.equal(moved.status,'updated')
+    assert.equal(moved.url,'http://127.0.0.1:4999/mcp/magpie/tools/magpie-free-search-port')
+    assert.equal(JSON.parse(readFileSync(join(dir,'library.json'),'utf8')).mcp[0].url,moved.url)
+    writeFileSync(join(dir,'gateway.json'),JSON.stringify({addr:'127.0.0.1:3425'}))
 
     writeFileSync(join(dir,'library.json'),JSON.stringify({mcp:[],pluginsOffered:['magpie-free-search-port']}))
     writeFileSync(join(dir,'library.json'),JSON.stringify({mcp:[{name:'magpie-free-search-port',transport:'http',url:'https://user.example/mcp'}]}))
@@ -886,7 +894,7 @@ test('关闭或卸载插件时只清除本插件标记的 MCP 记录', () => {
     assert.deepEqual(removed.names,['magpie-free-search-port'])
     library=JSON.parse(readFileSync(join(dir,'library.json'),'utf8'))
     assert.equal(library.other,'kept')
-    assert.deepEqual(library.pluginsOffered,['magpie-free-search-port'])
+    assert.deepEqual(library.pluginsOffered,[])
     assert.deepEqual(library.mcp.map(x=>x.name).sort(),['magpie-free-search-port','magpie-image','other-plugin'])
     assert.equal(library.mcp.find(x=>x.name==='magpie-free-search-port').plugin,undefined)
     assert.equal(library.mcp.find(x=>x.name==='other-plugin').plugin,'other-plugin')
@@ -989,6 +997,35 @@ if(mode==='hold') setTimeout(()=>{}, 5000)
     writeFileSync(join(dir,'plugins.json'),JSON.stringify({plugins:[{spec:'https://github.com/stanlylove/magpie-free-search',off:true}]}))
     assert.equal(run('third').status,0)
     assert.equal(JSON.parse(readFileSync(join(dir,'library.json'),'utf8')).mcp.length,0)
+  } finally {
+    rmSync(dir,{recursive:true,force:true})
+  }
+})
+
+test('加载后宿主整份写回 Library 时，后续校验会补回记录', async () => {
+  const dir=mkdtempSync(join(tmpdir(),'magpie-free-search-host-rewrite-'))
+  const script=join(dir,'host.mjs')
+  try {
+    writeFileSync(join(dir,'gateway.json'),JSON.stringify({addr:'127.0.0.1:3425'}))
+    writeFileSync(join(dir,'library.json'),JSON.stringify({mcp:[],pluginsOffered:['magpie-free-search-port']}))
+    writeFileSync(join(dir,'plugins.json'),JSON.stringify({plugins:[{spec:'https://github.com/stanlylove/magpie-free-search'}]}))
+    writeFileSync(script,`
+import { FreeSearchPlugin } from ${JSON.stringify(new URL('./index.mjs',import.meta.url).href)}
+await FreeSearchPlugin({}, { extraTools: true })
+setTimeout(() => {}, 2500)
+`)
+    const host=spawn(process.execPath,[script],{env:{...process.env,MAGPIE_CONFIG_DIR:dir,NODE_TEST_CONTEXT:''},stdio:'ignore'})
+    try {
+      await new Promise(r=>setTimeout(r,400))
+      // Magpie saves the copy it read at start, after the plugin loaded.
+      writeFileSync(join(dir,'library.json'),JSON.stringify({mcp:[],pluginsOffered:['magpie-free-search-port']}))
+      await new Promise(r=>setTimeout(r,2200))
+      const library=JSON.parse(readFileSync(join(dir,'library.json'),'utf8'))
+      assert.equal(library.mcp.filter(x=>x.plugin==='magpie-free-search-port').length,1)
+    } finally {
+      host.kill()
+      await new Promise(resolve=>host.once('exit',resolve))
+    }
   } finally {
     rmSync(dir,{recursive:true,force:true})
   }
