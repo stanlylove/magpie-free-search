@@ -16,11 +16,11 @@ test('Magpie 只声明 settings 面板，不注册独立插件页面', () => {
   const p = JSON.parse(readFileSync(new URL('./package.json', import.meta.url)))
   assert.equal(p.magpie.name, '免费搜索')
   assert.ok(Buffer.byteLength(p.magpie.name, 'utf8') <= 80)
-  assert.match(p.magpie.summary.zh, /40/)
-  assert.match(p.magpie.summary.zh, /20/)
+  assert.match(p.magpie.summary.zh, /41/)
+  assert.match(p.magpie.summary.zh, /21/)
   assert.ok(Buffer.byteLength(p.magpie.summary.zh, 'utf8') <= 300)
   assert.ok(p.magpie.summary.en)
-assert.equal(p.version, '0.10.1')
+assert.equal(p.version, '0.10.2')
   assert.equal(p.magpie.panels[0].slot, 'settings')
   assert.equal(p.magpie.panels[0].file, 'page/index.html')
   assert.equal(p.magpie.page, undefined)
@@ -76,7 +76,7 @@ test('工具注册、定向搜索与缓存命中', async () => {
 test('Magpie 原生 search hook 免密钥注册、尊重结果数量', async () => {
   const hooks = await FreeSearchPlugin({}, {enabled:['npm'],mode:'npm'})
   assert.equal(hooks.tool,undefined)
-  assert.equal(Object.keys(hooks.search).length,41)
+  assert.equal(Object.keys(hooks.search).length,42)
   assert.equal(hooks.search.free.keyOptional,true)
   let calls = 0
   await withFetch(async()=>{ calls++; return json(npmData) },async()=>{
@@ -319,9 +319,9 @@ test('Bing 结果解包跳转链接并返回真实来源', async () => {
   })
 })
 
-test('20 个密钥来源均默认关闭，注册为独立搜索 API 且要求密钥', async () => {
+test('21 个密钥来源均默认关闭，注册为独立搜索 API 且要求密钥', async () => {
   const hooks=await FreeSearchPlugin({}, {enabled:[]})
-  const keyed=['brave','zhipu','serpbase','serper','serply','outcrawl','specstream','tapline','searchapi','deepseek-tools','perplexity','tinyfish','jina','baidu','doubao','kimi','aliyun','metaso','yuanbao','webz']
+  const keyed=['brave','zhipu','serpbase','serper','serply','outcrawl','specstream','tapline','searchapi','serpapi','deepseek-tools','perplexity','tinyfish','jina','baidu','doubao','kimi','aliyun','metaso','yuanbao','webz']
   for(const id of keyed){
     assert.equal(hooks.search[id].keyOptional,false,id)
     assert.match(hooks.search[id].keysURL,/^https:\/\//,id)
@@ -343,6 +343,7 @@ const keyedCases = [
   ['outcrawl',()=>json({hits:[{url:'https://example.com/outcrawl',title:'Outcrawl source',snippet:'outcrawl snippet'}]}),init=>init.headers.authorization==='Bearer stored-key'&&JSON.parse(init.body).query==='native fixture',/example\.com\/outcrawl/],
   ['specstream',()=>json({data:{sources:[{url:'https://example.com/specstream',title:'SpecStream source',snippet:'specstream snippet',published:'2026-01-04'}]}}),init=>init.headers.authorization==='Bearer stored-key'&&String(init.url).includes('q=native+fixture'),/example\.com\/specstream/],
   ['tapline',()=>json({results:[{url:'https://example.com/tapline',title:'Tapline source',description:'tapline snippet',published_at:'2026-01-08T00:00:00Z'}]}),init=>init.headers['X-API-Key']==='stored-key'&&String(init.url).includes('query=native+fixture'),/example\.com\/tapline/],
+  ['serpapi',()=>json({organic_results:[{link:'https://example.com/serpapi',title:'SerpApi source',snippet:'serpapi snippet',date:'2026-01-09'}]}),init=>{const u=new URL(String(init.url));return u.hostname==='serpapi.com'&&u.pathname==='/search.json'&&u.searchParams.get('engine')==='google'&&u.searchParams.get('q')==='native fixture'&&u.searchParams.get('hl')==='en'&&u.searchParams.get('gl')==='us'&&u.searchParams.get('num')===null&&u.searchParams.get('api_key')==='stored-key'},/example\.com\/serpapi/],
   ['deepseek-tools',()=>json({results:[{url:'https://example.com/deepseek',title:'DeepSeek source',summary:'deepseek summary',snippet:'deepseek snippet',date:'2026-01-05T00:00:00Z'}]}),init=>init.headers.authorization==='Bearer stored-key'&&JSON.parse(init.body).query==='native fixture',/example\.com\/deepseek/],
   ['perplexity',()=>json({citations:['https://example.com/perplexity'],choices:[{message:{content:'perplexity answer'}}]}),init=>init.headers.authorization==='Bearer stored-key'&&JSON.parse(init.body).model==='sonar',/example\.com\/perplexity/],
   ['tinyfish',()=>json({results:[{url:'https://example.com/tinyfish',title:'TinyFish source',snippet:'tinyfish snippet'}]}),init=>init.headers['X-API-Key']==='stored-key'&&String(init.url).includes('query=native+fixture'),/example\.com\/tinyfish/],
@@ -365,7 +366,7 @@ for(const [id,mock,check,urlPattern] of keyedCases){
       assert.ok(check(requestInfo),`${id} request shape`)
       assert.equal(pages.length,1,id)
       assert.match(pages[0].url,urlPattern,id)
-      assert.equal(pages[0].age.includes('2026-01'),id==='brave'||id==='zhipu'||id==='serper'||id==='specstream'||id==='tapline'||id==='deepseek-tools'||id==='webz')
+      assert.equal(pages[0].age.includes('2026-01'),id==='brave'||id==='zhipu'||id==='serper'||id==='specstream'||id==='tapline'||id==='serpapi'||id==='deepseek-tools'||id==='webz')
     })
   })
 }
@@ -406,6 +407,50 @@ test('SearchApi 使用 Google SERP 接口、时间过滤并解析跳转 token', 
   },async()=>{
     const pages=await hooks.search.searchapi.execute({query:'native fixture fallback',count:1,key:'stored-key'},context())
     assert.equal(pages[0].url,'https://www.google.com/goto?url=fallback')
+  })
+})
+
+test('SerpApi 使用 Google SERP 接口、tbs 时间过滤并脱敏密钥', async()=>{
+  const hooks=await FreeSearchPlugin({},{enabled:[]})
+  const calls=[]
+  await withFetch(async (url,init)=>{
+    calls.push({url:String(url),init})
+    return json({organic_results:[
+      {link:'https://example.com/serpapi-one',title:'SerpApi source',snippet:'serpapi snippet',date:'Dec 1, 2026'},
+      {link:'https://example.com/serpapi-two',title:'SerpApi second',snippet:'second snippet',date:'3 days ago'},
+    ]})
+  },async()=>{
+    const pages=await hooks.search.serpapi.execute({query:'native fixture',count:2,timeRange:'week',key:'stored-key'},context())
+    assert.equal(pages.length,2)
+    assert.equal(pages[0].url,'https://example.com/serpapi-one')
+    assert.equal(pages[0].age,'2026-12-01')
+    assert.ok(/^\d{4}-\d{2}-\d{2}$/.test(pages[1].age))
+  })
+  assert.equal(calls.length,1,'SerpApi 不做二次解析请求')
+  const search=new URL(calls[0].url)
+  assert.equal(search.origin+search.pathname,'https://serpapi.com/search.json')
+  assert.equal(search.searchParams.get('engine'),'google')
+  assert.equal(search.searchParams.get('q'),'native fixture')
+  assert.equal(search.searchParams.get('hl'),'en')
+  assert.equal(search.searchParams.get('gl'),'us')
+  assert.equal(search.searchParams.get('num'),null,'SerpApi 不支持 num 参数')
+  assert.equal(search.searchParams.get('tbs'),'qdr:w')
+  assert.equal(search.searchParams.get('api_key'),'stored-key')
+  assert.equal(calls[0].init.redirect,'error')
+
+  await withFetch(async ()=>{
+    const error=new Error('fetch failed: https://serpapi.com/search.json?api_key=stored-key')
+    throw error
+  },async()=>{
+    await assert.rejects(hooks.search.serpapi.execute({query:'native fixture failure',count:1,key:'stored-key'},context()),error=>{
+      assert.ok(!String(error.message).includes('stored-key'),'错误信息不得包含密钥')
+      assert.match(String(error.message),/SerpApi request failed/)
+      return true
+    })
+  })
+
+  await withFetch(async ()=>new Response('{"error":"Invalid API key"}',{status:401}),async()=>{
+    await assert.rejects(hooks.search.serpapi.execute({query:'native fixture unauthorized',count:1,key:'stored-key'},context()),/SerpApi API key is invalid \(HTTP 401\)/)
   })
 })
 

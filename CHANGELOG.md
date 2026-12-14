@@ -2,6 +2,30 @@
 
 本项目的插件版本、Git 标签和 GitHub Release 使用同一个版本号。每条记录同时标注本次同步的上游 `DDDMUC/dsh-free-search` 版本与提交，便于核对移植范围。
 
+## 0.10.2 — 2026-12-14
+
+上游基线：`DDDMUC/dsh-free-search` `1.1.2`（提交 `5e54d3f`）
+
+### 新增
+
+- 移植上游 SerpApi 引擎（`serpapi`），作为第 21 个需密钥独立来源：
+  - `GET https://serpapi.com/search.json?engine=google`，密钥放查询串 `api_key`。
+  - 不支持 `num`；一次请求即一页 10 条结果，因此不再二次请求。
+  - 时间筛选映射为 Google `tbs`（`qdr:d` / `qdr:w` / `qdr:m` / `qdr:y`）。
+  - 解析 `organic_results[]`，`date` 文本（`"Dec 1, 2026"`、`"3 days ago"`）统一为 `YYYY-MM-DD`。
+  - 401 提示密钥无效、429 提示额度或限流；请求地址中的密钥在错误信息里替换为 `***`。
+  - 默认关闭，不进入聚合、回退链或语言池；缺少密钥时不会发起请求。
+
+### 未移植
+
+- 上游 `1.1.1` / `1.1.2` 的其余改动属于 DSH 私有能力：设置页布局与数据源分组、扩展安装/卸载行、`bridge` 可信主机修复、俄语/中文 i18n、活动面板图标。
+
+### 验证
+
+- `node --check index.mjs`、`node --check page/app.js`：通过。
+- `node --test test.mjs`：84 项全部通过，0 失败；新增 SerpApi 请求形状、`tbs` 映射、日期解析、密钥脱敏与 401 用例。
+- `git diff --check`：无空白错误。
+
 ## 0.10.1 — 2026-12-13
 
 上游基线：`DDDMUC/dsh-free-search` `1.1.0`（提交 `1402628`，无新提交）
