@@ -2,6 +2,19 @@
 
 本项目的插件版本、Git 标签和 GitHub Release 使用同一个版本号。每条记录同时标注本次同步的上游 `DDDMUC/dsh-free-search` 版本与提交，便于核对移植范围。
 
+## 0.10.5 — 2026-12-15
+
+上游基线：`DDDMUC/dsh-free-search` `1.2.1`（提交 `b837b2a`）；本轮上游无新提交，修复来自 Magpie 实机测试。
+
+### 修复
+
+- `web_fetch` 和 `research` 不再把正文为空的页面算作抓取成功。脚本驱动的搜索落地页、纯 JS 站点会返回 HTTP 200 但没有可读正文，此前会让 `research` 虚高证据质量并缓存空文档；现在这类页面直接报 `Page returned no readable text`。
+
+### 验证
+
+- `node --check index.mjs`：通过。
+- `node --test test.mjs`：93 项全部通过，0 失败；新增空正文页面不计入证据的用例。
+- Magpie `0.1.6494` 实机：13 个扩展工具全部调用成功；52 个搜索入口正常注册；关闭插件后本插件 MCP 记录自动清除，重新开启后自动补回，插件选项无变化。
 ## 0.10.4 — 2026-12-15
 
 上游基线：`DDDMUC/dsh-free-search` `1.2.1`（提交 `b837b2a`）

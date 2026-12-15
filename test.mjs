@@ -20,7 +20,7 @@ test('Magpie 只声明 settings 面板，不注册独立插件页面', () => {
   assert.match(p.magpie.summary.zh, /21/)
   assert.ok(Buffer.byteLength(p.magpie.summary.zh, 'utf8') <= 300)
   assert.ok(p.magpie.summary.en)
-assert.equal(p.version, '0.10.4')
+  assert.equal(p.version, '0.10.5')
   assert.equal(p.magpie.panels[0].slot, 'settings')
   assert.equal(p.magpie.panels[0].file, 'page/index.html')
   assert.equal(p.magpie.page, undefined)
@@ -627,6 +627,20 @@ test('正文抽取失败时回退原始内容，短页面不受影响', async ()
     assert.match(r.content,/SHORT_NAV/)
     assert.match(r.content,/tiny page/)
   })
+})
+
+test('正文为空的页面判为抓取失败，不计入 research 证据', async () => {
+  const {tool}=await FreeSearchPlugin({},{enabled:['npm'],mode:'multi',enPool:['npm'],extraTools:true})
+  const shell='<html><head><script>boot()</script><style>body{}</style></head><body><div id="app"></div></body></html>'
+  await withFetch(async url => String(url).includes('npmjs.org')
+    ? json({objects:[{package:{name:'shell',version:'1.0',links:{npm:'https://93.184.216.34/shell'}}}]})
+    : new Response(shell,{status:200,headers:{'content-type':'text/html'}}),async()=>{
+      await assert.rejects(tool.web_fetch.execute({url:'https://93.184.216.34/shell'},context()),/no readable text/)
+      const r=JSON.parse(await tool.research.execute({question:'shell page 11',depth:1},context()))
+      assert.equal(r.documents.length,0)
+      assert.equal(r.evidenceQuality,'insufficient')
+      assert.ok(r.notes.some(note=>/no readable text/.test(note)))
+    })
 })
 
 test('Perplexity 只在官方域名发送归因头，自定义网关不带插件名', async () => {
