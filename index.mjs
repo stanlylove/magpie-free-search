@@ -7,19 +7,27 @@ import { join } from 'node:path'
 
 // Independent Magpie/OpenCode implementation inspired by dsh-free-search (MIT).
 // Options are supplied through magpie plugin options or the bundled settings page.
-const FREE_ENGINES = ['bing', 'ddg', 'ddg-lite', 'searxng', 'wikipedia', 'github', 'hackernews', 'npm', 'pypi', 'hex', 'openlibrary', 'crossref', 'arxiv', 'anysearch', 'tavily', 'firecrawl', 'you', 'exa', 'parallel', 'keenable']
+const FREE_ENGINES = ['bing', 'ddg', 'ddg-lite', 'searxng', 'wikipedia', 'github', 'hackernews', 'npm', 'pypi', 'hex', 'openlibrary', 'crossref', 'arxiv', 'openalex', 's2', 'pubmed', 'europepmc', 'dblp', 'zenodo', 'doaj', 'chinaxiv', 'openaire', 'scholar', 'anysearch', 'tavily', 'firecrawl', 'you', 'exa', 'parallel', 'keenable']
 const KEY_ENGINES = ['brave', 'zhipu', 'serpbase', 'serper', 'serply', 'outcrawl', 'specstream', 'tapline', 'searchapi', 'serpapi', 'deepseek-tools', 'perplexity', 'tinyfish', 'jina', 'baidu', 'doubao', 'kimi', 'aliyun', 'metaso', 'yuanbao', 'webz']
 const ENGINES = [...FREE_ENGINES, ...KEY_ENGINES]
-const AGGREGATE_ENGINES = FREE_ENGINES
+// Scholarly verticals are independent search APIs. They are deliberately kept
+// out of the general web pool: one query must not fan out to ten rate-limited
+// academic APIs unless the caller asks for `scholar` or a named source.
+const ACADEMIC_ENGINES = ['openalex', 's2', 'pubmed', 'europepmc', 'dblp', 'zenodo', 'doaj', 'chinaxiv', 'openaire', 'scholar']
+const SCHOLAR_CORE = ['openalex', 'crossref', 'arxiv', 's2']
+const SCHOLAR_BIOMEDICAL = ['pubmed', 'europepmc']
+const SCHOLAR_EXTRA = ['doaj', 'chinaxiv', 'openaire']
+const SCHOLAR_WEIGHTS = { openalex: 1, crossref: 0.95, s2: 0.95, arxiv: 0.85, pubmed: 0.85, europepmc: 0.85, doaj: 0.75, chinaxiv: 0.8, openaire: 0.8 }
+const AGGREGATE_ENGINES = FREE_ENGINES.filter(e => !ACADEMIC_ENGINES.includes(e))
 const REQUIRED_KEY = new Set(KEY_ENGINES)
 const OPTIONAL_KEY_ENGINES = new Set(['anysearch', 'tavily', 'firecrawl', 'you', 'exa', 'parallel', 'keenable'])
 const FAILURE_CLASSES = ['quota', 'auth', 'bot-wall', 'transient', 'invalid-response', 'unknown']
-const TOOL_IDS = ['web_search', 'advanced_search', 'multi_search', 'platform_search', 'domain_search', 'web_fetch', 'research', 'free_search_test', 'cache_search', 'video_search', 'weather']
+const TOOL_IDS = ['web_search', 'advanced_search', 'multi_search', 'platform_search', 'domain_search', 'web_fetch', 'research', 'free_search_test', 'cache_search', 'video_search', 'weather', 'scholar_fulltext', 'scholar_citations']
 const ZHIPU_ENGINES = ['search_std', 'search_pro', 'search_pro_sogou', 'search_pro_quark']
 const METASO_SCOPES = ['webpage', 'document', 'scholar']
 const SEARCH_PROFILES = ['off', 'fast', 'balanced', 'deep']
 const PROFILE_CEILINGS = { fast: 1, balanced: 3, deep: 6 }
-const NAMES = {bing:'Bing',ddg:'DuckDuckGo', 'ddg-lite':'DuckDuckGo Lite',searxng:'SearXNG',wikipedia:'Wikipedia',github:'GitHub',hackernews:'Hacker News',npm:'npm',pypi:'PyPI',hex:'Hex.pm',openlibrary:'Open Library',crossref:'Crossref',arxiv:'arXiv',anysearch:'AnySearch',tavily:'Tavily',firecrawl:'Firecrawl',you:'You.com',exa:'Exa',parallel:'Parallel',keenable:'Keenable',brave:'Brave Search',zhipu:'智谱 Web Search',serpbase:'SerpBase',serper:'Serper',serply:'Serply',outcrawl:'Outcrawl',specstream:'SpecStream',tapline:'Tapline',searchapi:'SearchApi',serpapi:'SerpApi', 'deepseek-tools':'DeepSeek 原生搜索',perplexity:'Perplexity',tinyfish:'TinyFish',jina:'Jina Search',baidu:'百度千帆 AI 搜索',doubao:'豆包联网搜索',kimi:'Kimi 联网搜索',aliyun:'阿里云百炼搜索',metaso:'秘塔搜索',yuanbao:'腾讯元宝搜索',webz:'Webz.io 新闻搜索'}
+const NAMES = {bing:'Bing',ddg:'DuckDuckGo', 'ddg-lite':'DuckDuckGo Lite',searxng:'SearXNG',wikipedia:'Wikipedia',github:'GitHub',hackernews:'Hacker News',npm:'npm',pypi:'PyPI',hex:'Hex.pm',openlibrary:'Open Library',crossref:'Crossref',arxiv:'arXiv',openalex:'OpenAlex',s2:'Semantic Scholar',pubmed:'PubMed',europepmc:'Europe PMC',dblp:'dblp',zenodo:'Zenodo',doaj:'DOAJ',chinaxiv:'ChinaXiv',openaire:'OpenAIRE',scholar:'学术聚合 Scholar',anysearch:'AnySearch',tavily:'Tavily',firecrawl:'Firecrawl',you:'You.com',exa:'Exa',parallel:'Parallel',keenable:'Keenable',brave:'Brave Search',zhipu:'智谱 Web Search',serpbase:'SerpBase',serper:'Serper',serply:'Serply',outcrawl:'Outcrawl',specstream:'SpecStream',tapline:'Tapline',searchapi:'SearchApi',serpapi:'SerpApi', 'deepseek-tools':'DeepSeek 原生搜索',perplexity:'Perplexity',tinyfish:'TinyFish',jina:'Jina Search',baidu:'百度千帆 AI 搜索',doubao:'豆包联网搜索',kimi:'Kimi 联网搜索',aliyun:'阿里云百炼搜索',metaso:'秘塔搜索',yuanbao:'腾讯元宝搜索',webz:'Webz.io 新闻搜索'}
 const KEYED = new Set(['anysearch','tavily','firecrawl','you','exa','parallel','keenable',...KEY_ENGINES])
 const KEY_URLS = {anysearch:'https://www.anysearch.com/',tavily:'https://app.tavily.com/',firecrawl:'https://www.firecrawl.dev/',you:'https://you.com/platform/api-keys',exa:'https://dashboard.exa.ai/api-keys',parallel:'https://platform.parallel.ai/',keenable:'https://keenable.ai/',brave:'https://api-dashboard.search.brave.com',zhipu:'https://bigmodel.cn/apikey/platform',serpbase:'https://serpbase.dev',serper:'https://serper.dev',serply:'https://serply.io',outcrawl:'https://outcrawl.ai',specstream:'https://specstream.ai/signup',tapline:'https://tapline.sh',searchapi:'https://www.searchapi.io/',serpapi:'https://serpapi.com/','deepseek-tools':'https://platform.deepseek.com/api_keys',perplexity:'https://www.perplexity.ai/settings/api',tinyfish:'https://agent.tinyfish.ai/api-keys',jina:'https://jina.ai',baidu:'https://console.bce.baidu.com/qianfan/overview',doubao:'https://console.volcengine.com/search-infinity/web-search',kimi:'https://platform.moonshot.cn/console/api-keys',aliyun:'https://bailian.console.aliyun.com/',metaso:'https://metaso.cn/api',yuanbao:'https://console.cloud.tencent.com/wsapi',webz:'https://app.webz.io/login/signup'}
 const DEFAULTS = {
@@ -55,7 +63,7 @@ const DEFAULTS = {
   deepseekMinScore: 0,
   disabledTools: [],
 }
-const UA = 'magpie-free-search-port/0.10.3 (+https://github.com/stanlylove/magpie-free-search)'
+const UA = 'magpie-free-search-port/0.10.4 (+https://github.com/stanlylove/magpie-free-search)'
 const memory = new Map(), cooling = new Map(), documents = new Map()
 // Magpie accepts JSON Schema directly. Avoid Bun's implicit network install of
 // @opencode-ai/plugin when loading an unpacked local folder (20s host deadline).
@@ -621,6 +629,10 @@ function scholarMeta(x) {
   if (Number.isFinite(citations) && citations >= 0) out.citations = Math.floor(citations)
   const oa = safeResultUrl(x?.oaUrl)
   if (oa) out.oaUrl = oa.slice(0, 500)
+  const pdf = safeResultUrl(x?.pdfUrl)
+  if (pdf) out.pdfUrl = pdf.slice(0, 500)
+  const full = safeResultUrl(x?.fullTextUrl)
+  if (full) out.fullTextUrl = full.slice(0, 500)
   return out
 }
 function clean(items, o, engine) {
@@ -701,6 +713,275 @@ async function resolveSearchapiLinks(items, key, signal) {
     if(Number.isInteger(index)&&link&&row?.error===undefined)resolved.set(index,link)
   }
   return resolved
+}
+// ---------- scholarly sources (upstream 1.2.x) ----------
+const asArray = value => Array.isArray(value) ? value : value == null ? [] : [value]
+const openAlexAbstract = index => {
+  if (!index || typeof index !== 'object') return ''
+  const words = []
+  for (const [word, positions] of Object.entries(index)) {
+    if (!Array.isArray(positions)) continue
+    for (const position of positions) if (Number.isInteger(position) && position >= 0 && position < 20000) words[position] = word
+  }
+  return words.filter(Boolean).join(' ').slice(0, 4000)
+}
+const mapOpenAlex = work => {
+  const best = work?.best_oa_location, primary = work?.primary_location
+  const pdfUrl = safeResultUrl(best?.pdf_url)
+  const fullTextUrl = safeResultUrl(best?.landing_page_url || primary?.landing_page_url)
+  return {
+    url: safeResultUrl(work?.doi) || safeResultUrl(work?.id) || '',
+    title: work?.display_name || work?.doi || '',
+    snippet: openAlexAbstract(work?.abstract_inverted_index),
+    date: work?.publication_year ? String(work.publication_year) : '',
+    authors: (work?.authorships || []).map(entry => entry?.author?.display_name),
+    venue: primary?.source?.display_name,
+    doi: work?.doi,
+    citations: work?.cited_by_count,
+    oaUrl: pdfUrl || fullTextUrl,
+    pdfUrl,
+    fullTextUrl,
+  }
+}
+const mapS2Paper = paper => {
+  const paperId = String(paper?.paperId || '').trim()
+  const pdfUrl = safeResultUrl(paper?.openAccessPdf?.url)
+  return {
+    url: safeResultUrl(paper?.url) || (paperId ? `https://www.semanticscholar.org/paper/${encodeURIComponent(paperId)}` : ''),
+    title: paper?.title || '',
+    snippet: paper?.abstract || '',
+    date: paper?.year ? String(paper.year) : '',
+    authors: (paper?.authors || []).map(author => author?.name),
+    venue: paper?.venue,
+    doi: paper?.externalIds?.DOI,
+    citations: paper?.citationCount,
+    oaUrl: pdfUrl,
+    pdfUrl,
+  }
+}
+const mapPubmed = (pmid, result = {}) => {
+  const ids = Array.isArray(result.articleids) ? result.articleids : []
+  const doi = ids.find(entry => String(entry?.idtype).toLowerCase() === 'doi')?.value
+    || (/^doi:\s*/i.test(String(result.elocationid || '')) ? String(result.elocationid).replace(/^doi:\s*/i, '') : '')
+  const pmc = ids.find(entry => String(entry?.idtype).toLowerCase() === 'pmc')?.value
+  const pmcId = pmc ? (/^PMC/i.test(String(pmc)) ? String(pmc) : `PMC${pmc}`) : ''
+  const fullTextUrl = pmcId ? `https://www.ncbi.nlm.nih.gov/pmc/articles/${pmcId}/` : ''
+  const year = String(result.pubdate || '').match(/\b(?:19|20)\d{2}\b/)?.[0] || ''
+  return {
+    url: `https://pubmed.ncbi.nlm.nih.gov/${encodeURIComponent(pmid)}/`,
+    title: result.title || pmid,
+    snippet: `${result.source || ''} · ${result.pubdate || ''}`.trim(),
+    date: year ? `${year}-01-01` : dateOf(result.pubdate),
+    authors: (result.authors || []).map(author => author?.name),
+    venue: result.fulljournalname || result.source,
+    doi,
+    oaUrl: fullTextUrl,
+    fullTextUrl,
+  }
+}
+const europePmcLinks = result => {
+  const list = asArray(result?.fullTextUrlList?.fullTextUrl)
+  const open = /^Y$/i.test(String(result?.isOpenAccess || '')) || list.some(entry => /open|free/i.test(String(entry?.availability || '')))
+  if (!open) return {}
+  const pdf = list.find(entry => /pdf/i.test(`${entry?.documentStyle || ''} ${entry?.url || ''}`))
+  const html = list.find(entry => /html|xml/i.test(String(entry?.documentStyle || '')))
+  return {
+    pdfUrl: safeResultUrl(pdf?.url),
+    fullTextUrl: safeResultUrl(html?.url) || (result?.pmcid ? `https://europepmc.org/articles/${encodeURIComponent(result.pmcid)}` : ''),
+    xmlUrl: result?.pmcid ? `https://www.ebi.ac.uk/europepmc/webservices/rest/${encodeURIComponent(result.pmcid)}/fullTextXML` : '',
+  }
+}
+const mapEuropePmc = result => {
+  const links = europePmcLinks(result)
+  return {
+    url: result?.doi ? `https://doi.org/${result.doi}` : (result?.source && result?.id ? `https://europepmc.org/article/${encodeURIComponent(result.source)}/${encodeURIComponent(result.id)}` : ''),
+    title: result?.title || '',
+    snippet: result?.abstractText || `${result?.authorString || ''} · ${result?.journalTitle || result?.source || ''}`,
+    date: dateOf(result?.firstPublicationDate || (result?.pubYear ? `${result.pubYear}-01-01` : '')),
+    authors: String(result?.authorString || '').split(',').map(author => author.trim().replace(/\.$/, '')).filter(Boolean),
+    venue: result?.journalTitle || result?.journalInfo?.journal?.title || result?.source,
+    doi: result?.doi,
+    citations: result?.citedByCount,
+    oaUrl: links.pdfUrl || links.fullTextUrl,
+    pdfUrl: links.pdfUrl,
+    fullTextUrl: links.fullTextUrl,
+  }
+}
+const mapDblp = hit => {
+  const info = hit?.info || {}
+  const list = asArray(info?.authors?.author)
+  const doi = info.doi
+  return {
+    url: safeResultUrl(info.url) || (doi ? `https://doi.org/${doi}` : safeResultUrl(info.ee)) || '',
+    title: info.title || '',
+    snippet: `${info.venue || ''} ${info.year || ''}`.trim(),
+    date: info.year ? `${info.year}-01-01` : '',
+    authors: list.map(author => typeof author === 'string' ? author : author?.text || author?.name || '').filter(Boolean),
+    venue: info.venue,
+    doi,
+  }
+}
+const mapZenodo = record => {
+  const pdf = asArray(record?.files).find(file => /\.pdf$/i.test(file?.key || '') || file?.type === 'application/pdf')
+  return {
+    url: record?.id == null ? '' : `https://zenodo.org/records/${encodeURIComponent(record.id)}`,
+    title: record?.metadata?.title || String(record?.id ?? ''),
+    snippet: text(record?.metadata?.description || '', 400),
+    date: dateOf(record?.metadata?.publication_date),
+    authors: (record?.metadata?.creators || []).map(creator => creator?.name),
+    venue: record?.metadata?.journal_title || record?.metadata?.imprint_publisher,
+    doi: record?.metadata?.doi || record?.doi,
+    oaUrl: safeResultUrl(pdf?.links?.self),
+    pdfUrl: safeResultUrl(pdf?.links?.self),
+  }
+}
+const mapDoaj = result => {
+  const bib = result?.bibjson || {}
+  const link = safeResultUrl(asArray(bib.link).find(entry => entry?.url)?.url)
+  const doi = asArray(bib.identifier).find(entry => String(entry?.type).toLowerCase() === 'doi')?.id
+  return {
+    url: link || (doi ? `https://doi.org/${doi}` : 'https://doaj.org'),
+    title: bib.title || '',
+    snippet: '',
+    date: bib.year ? `${bib.year}-01-01` : '',
+    authors: asArray(bib.author).map(author => author?.name),
+    venue: bib.journal?.title,
+    doi,
+    oaUrl: link,
+    fullTextUrl: link,
+    pdfUrl: link && /\.pdf(?:$|[?#])/i.test(link) ? link : '',
+  }
+}
+const mapChinaXiv = paper => {
+  const link = value => { try { return value ? safeResultUrl(new URL(value, 'https://chinarxiv.org').href) : '' } catch { return '' } }
+  const self = link(paper?._links?.self)
+  const pdfUrl = link(paper?._links?.pdf)
+  const fullTextUrl = safeResultUrl(paper?.source_url) || self
+  return {
+    url: fullTextUrl || pdfUrl,
+    title: paper?.title || '',
+    snippet: paper?.abstract || '',
+    date: dateOf(paper?.date),
+    authors: asArray(paper?.authors).flatMap(author => String(author).split(',')).map(author => author.trim()).filter(Boolean),
+    venue: 'ChinaXiv',
+    oaUrl: pdfUrl || fullTextUrl,
+    pdfUrl,
+    fullTextUrl,
+  }
+}
+const xmlText = value => typeof value === 'string' ? value : String(value?.$ ?? '')
+const mapOpenaire = result => {
+  const entity = result?.metadata?.['oaf:entity']?.['oaf:result'] || {}
+  const instances = asArray(entity.children?.instance)
+  const urls = instances.flatMap(instance => asArray(instance?.url).map(xmlText)).filter(Boolean)
+  const doi = instances.flatMap(instance => asArray(instance?.alternateidentifier))
+    .find(identifier => /doi/i.test(String(identifier?.['@classid'] || identifier?.['@schemename'] || '')))?.['$'] || ''
+  const pdfUrl = safeResultUrl(urls.find(url => /\.pdf(?:[?#]|$)/i.test(url)))
+  const fullTextUrl = safeResultUrl(urls.find(url => url !== pdfUrl))
+  const citations = asArray(entity.measure).find(measure => measure?.['@id'] === 'citationCount')?.['@score']
+  return {
+    url: fullTextUrl || pdfUrl || (doi ? `https://doi.org/${doi}` : 'https://explore.openaire.eu'),
+    title: xmlText(entity.title),
+    snippet: xmlText(entity.description),
+    date: dateOf(xmlText(entity.dateofacceptance).slice(0, 10)),
+    authors: asArray(entity.creator).map(xmlText).filter(Boolean),
+    venue: entity.journal?.['@name'] || instances[0]?.hostedby?.['@name'],
+    doi,
+    citations,
+    oaUrl: pdfUrl || fullTextUrl,
+    pdfUrl,
+    fullTextUrl,
+  }
+}
+const scholarTitleKey = value => String(value ?? '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim().slice(0, 240)
+const isBiomedicalQuery = value => /\b(?:bio|biomed|biolog|biotech|biochem|medical|medicine|clinic|patient|gene|genom|protein|enzyme|metabol|cancer|tumou?r|oncolog|disease|virus|viral|bacter|microbio|neuro|immun|vaccin|antibod|pharma|drug|therap|treatment|diagnos|surg|epidemi|pathol|cardio|cardiac|pediatric|nurs|dent|psych|physiolog|anatom|healthcare|pubmed|pmid|fda)\w*/i.test(String(value ?? ''))
+  || /医学|医疗|临床|生物|基因|蛋白|细胞|患者|癌症|肿瘤|疾病|健康|药物|病毒|细菌|免疫|疫苗|抗体|代谢|手术|诊断|治疗|护理|口腔|精神|心血管|儿科|生理|解剖|病理/.test(String(value ?? ''))
+function scholarSourcesFor(query) {
+  const sources = [...SCHOLAR_CORE]
+  if (isZh(query)) sources.push('openaire')
+  if (isBiomedicalQuery(query)) sources.push(...SCHOLAR_BIOMEDICAL)
+  return [...new Set(sources)]
+}
+function mergeScholarRows(groups) {
+  const byDoi = new Map(), byTitle = new Map(), merged = []
+  for (const group of groups) {
+    const source = String(group?.source || '')
+    ;(Array.isArray(group?.rows) ? group.rows : []).forEach((row, rank) => {
+      if (!row || typeof row !== 'object' || !row.url) return
+      const doi = scholarDoi(row.doi).toLowerCase()
+      const title = scholarTitleKey(row.title)
+      const year = String(row.date || '').slice(0, 4)
+      let target = doi ? byDoi.get(doi) : undefined
+      if (!target && title) {
+        const candidates = byTitle.get(title) || []
+        target = candidates.find(candidate => !year || !candidate._year || Math.abs(Number(candidate._year) - Number(year)) <= 1)
+      }
+      if (!target) {
+        target = { ...row, seenIn: [], _ranks: [], _year: year }
+        merged.push(target)
+      }
+      target._ranks.push({ source, rank })
+      if (!target.seenIn.includes(source)) target.seenIn.push(source)
+      if (!target.doi && row.doi) { target.doi = row.doi; target.url = `https://doi.org/${scholarDoi(row.doi)}` }
+      if (!target.venue && row.venue) target.venue = row.venue
+      if (!Array.isArray(target.authors) || target.authors.length === 0) target.authors = asArray(row.authors)
+      if (Number.isFinite(row.citations) && (!Number.isFinite(target.citations) || row.citations > target.citations)) target.citations = row.citations
+      if (!target.pdfUrl && row.pdfUrl) target.pdfUrl = safeResultUrl(row.pdfUrl)
+      if (!target.fullTextUrl && row.fullTextUrl) target.fullTextUrl = safeResultUrl(row.fullTextUrl)
+      if (!target.oaUrl && row.oaUrl) target.oaUrl = safeResultUrl(row.oaUrl)
+      const best = target.pdfUrl || target.fullTextUrl || target.oaUrl
+      if (best) target.oaUrl = best
+      if (row.date && (!target.date || String(row.date).length > String(target.date).length)) target.date = row.date
+      if (row.snippet && (!target.snippet || String(row.snippet).length > String(target.snippet).length)) target.snippet = row.snippet
+      if (!target.title && row.title) target.title = row.title
+      if (doi) byDoi.set(doi, target)
+      if (title) {
+        const candidates = byTitle.get(title) || []
+        if (!candidates.includes(target)) candidates.push(target)
+        byTitle.set(title, candidates)
+      }
+    })
+  }
+  return merged
+}
+function rankScholarRows(rows) {
+  const scored = rows.map(row => {
+    const score = (row._ranks || []).reduce((sum, entry) => sum + (SCHOLAR_WEIGHTS[entry.source] ?? 1) / (61 + entry.rank), 0)
+    const { _ranks, _year, ...rest } = row
+    return { ...rest, _score: score }
+  })
+  scored.sort((a, b) => b._score - a._score || (b.citations ?? -1) - (a.citations ?? -1))
+  return scored.map(({ _score, ...row }) => row)
+}
+const scholarCooling = new Map()
+async function runScholar(q, o, signal, timeRange) {
+  const sources = scholarSourcesFor(q)
+  const failures = []
+  const settled = await Promise.allSettled(sources.map(async source => {
+    const until = scholarCooling.get(source) || 0
+    if (until > Date.now()) throw Error(`cooling down ${Math.ceil((until - Date.now()) / 1000)}s`)
+    const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), 15000), relay = () => ctrl.abort()
+    signal?.addEventListener('abort', relay, { once: true })
+    if (signal?.aborted) ctrl.abort()
+    try { return { source, rows: await run(source, q, o, ctrl.signal, timeRange) } }
+    finally { clearTimeout(timer); signal?.removeEventListener('abort', relay) }
+  }))
+  const groups = []
+  settled.forEach((result, index) => {
+    const source = sources[index]
+    if (result.status === 'fulfilled') groups.push({ source, rows: asArray(result.value.rows).slice(0, 12) })
+    else {
+      const message = result.reason?.message || String(result.reason)
+      failures.push(`${source}: ${message}`)
+      if (/429|quota|credits|payment|402|rate limit|too many/i.test(message)) scholarCooling.set(source, Date.now() + 60000)
+    }
+  })
+  if (!groups.length) throw Error(`All scholar sources failed (${failures.join('; ')})`)
+  let rows = mergeScholarRows(groups)
+  if (timeRange) rows = rows.filter(row => withinTimeWindow(row.date, timeRange))
+  rows = rankScholarRows(rows).slice(0, Math.min(Math.max(Number(o.maxResults) || 10, 1), 20))
+  if (!rows.length) throw Error(`No scholar results${failures.length ? ` (${failures.join('; ')})` : ''}`)
+  return rows
 }
 async function run(engine, q, o, signal, timeRange, key = '') {
   const e = encodeURIComponent(q)
@@ -800,6 +1081,60 @@ async function run(engine, q, o, signal, timeRange, key = '') {
       oaUrl: entry.match(/<link\b[^>]*title="pdf"[^>]*href="([^"]+)"/i)?.[1] || entry.match(/<link\b[^>]*href="([^"]+)"[^>]*title="pdf"/i)?.[1],
     }))
   }
+  if (engine === 'openalex') {
+    const limit = Math.min(Math.max(Number(o.maxResults) || 8, 1), 20)
+    const d = await request(`https://api.openalex.org/works?search=${e}&per-page=${limit}&select=id,doi,display_name,publication_year,cited_by_count,authorships,primary_location,best_oa_location,abstract_inverted_index`, signal, { json:true, timeout:20000 })
+    return (d.results || []).map(mapOpenAlex)
+  }
+  if (engine === 's2') {
+    const limit = Math.min(Math.max(Number(o.maxResults) || 8, 1), 20)
+    const d = await request(`https://api.semanticscholar.org/graph/v1/paper/search?query=${e}&limit=${limit}&fields=title,year,url,abstract,citationCount,authors,venue,externalIds,openAccessPdf,paperId`, signal, { json:true, timeout:20000 })
+    return (d.data || []).map(mapS2Paper)
+  }
+  if (engine === 'pubmed') {
+    const limit = Math.min(Math.max(Number(o.maxResults) || 8, 1), 20)
+    const s = await request(`https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi?db=pubmed&retmode=json&retmax=${limit}&term=${e}`, signal, { json:true, timeout:20000 })
+    const ids = s.esearchresult?.idlist || []
+    if (!ids.length) return []
+    const d = await request(`https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi?db=pubmed&retmode=json&id=${ids.map(encodeURIComponent).join(',')}`, signal, { json:true, timeout:20000 })
+    return ids.map(pmid => mapPubmed(pmid, d.result?.[pmid] || {})).filter(row => row.url)
+  }
+  if (engine === 'europepmc') {
+    const limit = Math.min(Math.max(Number(o.maxResults) || 8, 1), 20)
+    const d = await request(`https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=${e}&format=json&pageSize=${limit}&resultType=core`, signal, { json:true, timeout:20000 })
+    return (d.resultList?.result || []).map(mapEuropePmc).filter(row => row.url)
+  }
+  if (engine === 'dblp') {
+    const limit = Math.min(Math.max(Number(o.maxResults) || 8, 1), 20)
+    let d
+    try { d = await request(`https://dblp.org/search/publ/api?q=${e}&format=json&h=${limit}`, signal, { json:true, timeout:20000 }) }
+    catch (error) {
+      if (error?.status === 202) throw Error('dblp is temporarily unavailable (bot challenge); use openalex, s2 or crossref for CS papers')
+      throw error
+    }
+    return asArray(d.result?.hits?.hit).map(mapDblp).filter(row => row.url)
+  }
+  if (engine === 'zenodo') {
+    const limit = Math.min(Math.max(Number(o.maxResults) || 8, 1), 20)
+    const d = await request(`https://zenodo.org/api/records?q=${e}&size=${limit}&sort=mostrecent`, signal, { json:true, timeout:20000 })
+    return (d.hits?.hits || []).map(mapZenodo).filter(row => row.url)
+  }
+  if (engine === 'doaj') {
+    const limit = Math.min(Math.max(Number(o.maxResults) || 8, 1), 20)
+    const d = await request(`https://doaj.org/api/search/articles/${e}?pageSize=${limit}`, signal, { json:true, timeout:20000 })
+    return (d.results || []).map(mapDoaj).filter(row => row.url)
+  }
+  if (engine === 'chinaxiv') {
+    const limit = Math.min(Math.max(Number(o.maxResults) || 8, 1), 20)
+    const d = await request(`https://chinarxiv.org/api/v1/papers?q=${e}&limit=${limit}&source=chinaxiv`, signal, { json:true, timeout:20000 })
+    return (d.data || []).map(mapChinaXiv).filter(row => row.url)
+  }
+  if (engine === 'openaire') {
+    const limit = Math.min(Math.max(Number(o.maxResults) || 8, 1), 20)
+    const d = await request(`https://api.openaire.eu/search/publications?keywords=${e}&format=json&size=${limit}`, signal, { json:true, timeout:20000 })
+    return asArray(d.response?.results?.result).map(mapOpenaire).filter(row => row.url)
+  }
+  if (engine === 'scholar') return runScholar(q, o, signal, timeRange)
   if (engine === 'anysearch') {
     const d=await postJson('https://api.anysearch.com/v1/search',{ query:q,max_results:Math.min(Number(o.maxResults)||8,10) },signal,key?{authorization:`Bearer ${key}`}:{})
     if(d.code !== 0) throw Error(`AnySearch: ${d.message || d.code}`)
@@ -1094,8 +1429,260 @@ async function fetchPublicPage(url,o,signal) {
     throw Error('Too many redirects')
   } finally {clearTimeout(timer);signal?.removeEventListener('abort',abort)}
 }
+// ---------- scholarly full text and citation graph ----------
+const isPdfUrl = value => {
+  try {
+    const u = new URL(String(value))
+    return /\.pdf$/i.test(u.pathname) || /\/pdf\//i.test(u.pathname) || /(?:^|[?&])pdf=/i.test(u.search)
+  } catch { return /\.pdf(?:[?#]|$)/i.test(String(value)) }
+}
+const cleanOaUrl = value => { try { return safeResultUrl(value) } catch { return '' } }
+async function fetchOaText(url, o, signal) {
+  let u = safeUrl(url)
+  const ctrl = new AbortController(), abort = () => ctrl.abort(), timer = setTimeout(abort, 20000)
+  signal?.addEventListener('abort', abort, { once: true })
+  if (signal?.aborted) ctrl.abort()
+  try {
+    for (let i = 0; i < 4; i += 1) {
+      if (blocked(u.href, o)) throw Error('Domain blocked')
+      await assertPublicHost(u)
+      const r = await fetch(u.href, { signal: ctrl.signal, redirect: 'manual', headers: { 'User-Agent': `Mozilla/5.0 (compatible; MagpieFreeSearch/0.10.4; +https://github.com/stanlylove/magpie-free-search)`, accept: 'text/html,application/xhtml+xml,application/xml,text/plain;q=0.8,*/*;q=0.5' } })
+      if (r.status >= 300 && r.status < 400) {
+        const location = r.headers.get('location')
+        if (!location) throw Error('Redirect without Location')
+        u = safeUrl(new URL(location, u).href)
+        continue
+      }
+      if (!r.ok) throw Object.assign(Error(`HTTP ${r.status}${retryAfterHint(r)}`), { status: r.status })
+      const type = String(r.headers.get('content-type') || '').toLowerCase()
+      if (/application\/pdf|application\/octet-stream/.test(type)) throw Error('PDF full text is not parsed; open the PDF link directly')
+      if (!/text\/|application\/(?:xml|xhtml\+xml|json)/.test(type)) throw Error('Only text pages are supported')
+      if (Number(r.headers.get('content-length') || 0) > 3_000_000) throw Error('Page too large')
+      return { url: u.href, text: await readLimited(r, 3_000_000), statusCode: r.status, contentType: type }
+    }
+    throw Error('Too many redirects')
+  } finally { clearTimeout(timer); signal?.removeEventListener('abort', abort) }
+}
+const jatsToText = xml => {
+  const body = /<body\b[^>]*>([\s\S]*?)<\/body>/i.exec(String(xml ?? ''))?.[1] ?? String(xml ?? '')
+  return text(body.replace(/<ref-list\b[\s\S]*?<\/ref-list>/gi, ' ').replace(/<back\b[\s\S]*?<\/back>/gi, ' '), 40000)
+}
+function extractScholarText(raw, kind) {
+  const source = String(raw ?? '')
+  if (!source) return ''
+  if (kind === 'xml' || /<article-meta\b|<ref-list\b|<front\b[^>]*>/i.test(source.slice(0, 5000))) return jatsToText(source)
+  if (kind === 'html') return text(extractMainHtml(source) ?? slimHtml(source), 40000)
+  return text(source, 40000)
+}
+async function resolveDoiFullText(doi, o, signal) {
+  const clean = scholarDoi(doi)
+  if (!clean) throw Error(`Not a DOI: ${doi}`)
+  const encoded = encodeURIComponent(clean).replace(/%2F/gi, '/')
+  const [workResult, epmcResult] = await Promise.allSettled([
+    request(`https://api.openalex.org/works/https://doi.org/${encoded}`, signal, { json:true, timeout:20000 }),
+    request(`https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=${encodeURIComponent(`DOI:"${clean}"`)}&format=json&resultType=core&pageSize=1`, signal, { json:true, timeout:20000 }),
+  ])
+  const work = workResult.status === 'fulfilled' ? workResult.value : null
+  const epmc = epmcResult.status === 'fulfilled' ? epmcResult.value?.resultList?.result?.[0] || null : null
+  if (!work && !epmc) {
+    const reasons = [workResult, epmcResult].filter(result => result.status === 'rejected').map(result => result.reason?.message || String(result.reason))
+    throw Error(`No metadata found for DOI ${clean}${reasons.length ? ` (${reasons.join('; ')})` : ''}`)
+  }
+  const best = work?.best_oa_location, primary = work?.primary_location
+  const openAlexPdf = cleanOaUrl(best?.pdf_url)
+  const openAlexFull = cleanOaUrl(best?.landing_page_url || primary?.landing_page_url)
+  const epmcLinks = europePmcLinks(epmc)
+  const pdfUrl = openAlexPdf || epmcLinks.pdfUrl || ''
+  const fullTextUrl = epmcLinks.fullTextUrl || openAlexFull || ''
+  return {
+    title: epmc?.title || work?.display_name || '',
+    doi: clean,
+    url: `https://doi.org/${clean}`,
+    pdfUrl,
+    fullTextUrl,
+    landingUrl: openAlexFull || '',
+    xmlUrl: epmcLinks.xmlUrl || '',
+    oaUrl: pdfUrl || fullTextUrl,
+    source: [work ? 'openalex' : '', epmc ? 'europepmc' : ''].filter(Boolean).join('+'),
+  }
+}
+function resolveUrlFullText(value) {
+  const url = cleanOaUrl(value)
+  if (!url) throw Error(`URL must be an http(s) link: ${value}`)
+  return { title: '', doi: '', url, pdfUrl: isPdfUrl(url) ? url : '', fullTextUrl: isPdfUrl(url) ? '' : url, oaUrl: url, source: 'direct' }
+}
+async function resolveQueryFullText(query, o, signal) {
+  const rows = await runScholar(query, { ...o, maxResults: 5 }, signal)
+  const row = rows.find(entry => entry?.doi || entry?.fullTextUrl || entry?.pdfUrl || entry?.oaUrl)
+  if (!row) throw Error(`No scholarly result with an open-access link for "${query}"`)
+  if (row.doi) {
+    try {
+      const resolved = await resolveDoiFullText(row.doi, o, signal)
+      return { ...resolved, title: resolved.title || row.title || '', source: `scholar+${resolved.source}` }
+    } catch {
+      // Fall through to the links the search row already carried.
+    }
+  }
+  return {
+    title: row.title || '',
+    doi: scholarDoi(row.doi),
+    url: row.url || '',
+    pdfUrl: cleanOaUrl(row.pdfUrl),
+    fullTextUrl: cleanOaUrl(row.fullTextUrl),
+    landingUrl: cleanOaUrl(row.url),
+    xmlUrl: '',
+    oaUrl: cleanOaUrl(row.oaUrl),
+    source: 'scholar',
+  }
+}
+async function scholarFulltext(input, o, signal) {
+  let resolution
+  if (input?.url) resolution = resolveUrlFullText(input.url)
+  else if (input?.doi) resolution = await resolveDoiFullText(input.doi, o, signal)
+  else if (input?.query) resolution = await resolveQueryFullText(input.query, o, signal)
+  else throw Error('One of doi, url or query is required')
+
+  const maxChars = Math.min(Math.max(Math.floor(Number(input?.maxChars) || 12000), 1000), 30000)
+  const targets = []
+  const push = (value, kind) => {
+    const url = cleanOaUrl(value)
+    if (!url || targets.some(target => target.url === url)) return
+    targets.push({ kind: kind || (isPdfUrl(url) ? 'pdf' : 'html'), url })
+  }
+  push(resolution.xmlUrl, 'xml')
+  push(resolution.fullTextUrl)
+  push(resolution.landingUrl)
+  push(resolution.pdfUrl)
+  push(resolution.oaUrl)
+
+  const base = {
+    title: resolution.title || '',
+    doi: resolution.doi || '',
+    url: resolution.url || '',
+    pdfUrl: resolution.pdfUrl || '',
+    fullTextUrl: resolution.fullTextUrl || '',
+    oaUrl: resolution.oaUrl || '',
+    source: resolution.source || '',
+    kind: targets[0]?.kind || 'none',
+    statusCode: 0,
+    text: '',
+    truncated: false,
+    note: '',
+  }
+  if (!targets.length) return { ...base, note: 'No open-access full text found; try web_fetch on the DOI or the publisher page.' }
+
+  const finish = (candidate, note) => {
+    const truncated = candidate.text.length > maxChars
+    return {
+      ...base,
+      kind: candidate.target.kind,
+      statusCode: candidate.fetched?.statusCode || 0,
+      fetchedUrl: candidate.target.url,
+      text: truncated ? candidate.text.slice(0, maxChars) : candidate.text,
+      truncated,
+      note: truncated ? `truncated to ${maxChars} chars` : note,
+    }
+  }
+
+  let best = null, lastError = ''
+  for (const target of targets.slice(0, 3)) {
+    if (target.kind === 'pdf') {
+      lastError = 'PDF full text is not parsed in Magpie'
+      continue
+    }
+    try {
+      const fetched = await fetchOaText(target.url, o, signal)
+      const content = extractScholarText(fetched.text, target.kind)
+      const candidate = { target, text: content, fetched }
+      if (content.trim().length >= 200) return finish(candidate, '')
+      if (!best || content.length > best.text.length) best = candidate
+    } catch (error) {
+      lastError = error?.message || String(error)
+    }
+  }
+  if (best && best.text.trim()) return finish(best, `Only ${best.text.trim().length} chars extracted; the page may be a paywall or a redirect.`)
+  return {
+    ...base,
+    kind: targets[0]?.kind || 'none',
+    note: lastError ? `Fetch failed: ${lastError}; open the link directly.` : 'The page returned no readable text; open the link directly.',
+  }
+}
+async function resolveScholarDoi(input, o, signal) {
+  if (input?.doi) {
+    const direct = scholarDoi(input.doi)
+    if (direct) return direct
+    throw Error(`Not a DOI: ${input.doi}`)
+  }
+  if (!input?.query) throw Error('One of doi or query is required')
+  const rows = await runScholar(input.query, { ...o, maxResults: 5 }, signal)
+  const row = rows.find(entry => entry?.doi)
+  if (!row) throw Error(`No result with a DOI for "${input.query}"`)
+  return scholarDoi(row.doi)
+}
+const mapCitationWork = work => {
+  const doi = scholarDoi(work?.doi)
+  return {
+    title: work?.display_name || doi || 'Untitled',
+    doi,
+    year: work?.publication_year ? String(work.publication_year) : '',
+    citations: Number.isFinite(work?.cited_by_count) ? work.cited_by_count : undefined,
+    authors: (work?.authorships || []).map(entry => entry?.author?.display_name).filter(Boolean).slice(0, 6),
+    url: doi ? `https://doi.org/${doi}` : cleanOaUrl(work?.id),
+  }
+}
+const openAlexWorkId = value => String(value ?? '').replace(/^https?:\/\/openalex\.org\//i, '')
+async function scholarCitations(input, o, signal) {
+  const doi = await resolveScholarDoi(input, o, signal)
+  const direction = ['references', 'citations'].includes(input?.direction) ? input.direction : 'both'
+  const limit = Math.min(Math.max(Math.floor(Number(input?.limit) || 10), 1), 25)
+  const base = { paper: { title: '', doi, url: `https://doi.org/${doi}`, citations: undefined }, references: [], citations: [], source: '', note: '' }
+  let work
+  try {
+    work = await request(`https://api.openalex.org/works/https://doi.org/${encodeURIComponent(doi).replace(/%2F/gi, '/')}`, signal, { json:true, timeout:20000 })
+  } catch (error) {
+    const fields = [
+      'title',
+      direction !== 'citations' ? 'references.title,references.year,references.externalIds,references.citationCount' : '',
+      direction !== 'references' ? 'citations.title,citations.year,citations.externalIds,citations.citationCount' : '',
+    ].filter(Boolean).join(',')
+    try {
+      const data = await request(`https://api.semanticscholar.org/graph/v1/paper/DOI:${encodeURIComponent(doi)}?fields=${fields}`, signal, { json:true, timeout:20000 })
+      const map = entry => ({ title: entry?.title || scholarDoi(entry?.externalIds?.DOI) || 'Untitled', doi: scholarDoi(entry?.externalIds?.DOI), year: entry?.year ? String(entry.year) : '', citations: Number.isFinite(entry?.citationCount) ? entry.citationCount : undefined, url: scholarDoi(entry?.externalIds?.DOI) ? `https://doi.org/${scholarDoi(entry.externalIds.DOI)}` : '' })
+      return {
+        ...base,
+        paper: { ...base.paper, title: data?.title || '' },
+        references: direction === 'citations' ? [] : (data?.references || []).slice(0, limit).map(map),
+        citations: direction === 'references' ? [] : (data?.citations || []).slice(0, limit).map(map),
+        source: 'semantic-scholar',
+        note: `OpenAlex failed: ${error?.message || String(error)}`,
+      }
+    } catch (s2Error) {
+      throw Error(`No citation graph found for ${doi} (openalex: ${error?.message || error}; s2: ${s2Error?.message || s2Error})`)
+    }
+  }
+  const paper = mapCitationWork(work)
+  const notes = []
+  if (direction !== 'citations') {
+    try {
+      const ids = asArray(work?.referenced_works).slice(0, limit).map(openAlexWorkId).filter(Boolean)
+      base.references = ids.length ? (await request(`https://api.openalex.org/works?filter=openalex_id:${ids.join('|')}&per-page=${Math.min(ids.length, 50)}&select=id,doi,display_name,publication_year,cited_by_count,authorships`, signal, { json:true, timeout:20000 })).results?.map(mapCitationWork) || [] : []
+    } catch (error) { notes.push(`references failed: ${error?.message || String(error)}`) }
+  }
+  if (direction !== 'references') {
+    try {
+      const id = openAlexWorkId(work?.id)
+      base.citations = id ? (await request(`https://api.openalex.org/works?filter=cites:${id}&per-page=${limit}&sort=cited_by_count:desc&select=id,doi,display_name,publication_year,cited_by_count,authorships`, signal, { json:true, timeout:20000 })).results?.map(mapCitationWork) || [] : []
+    } catch (error) { notes.push(`citations failed: ${error?.message || String(error)}`) }
+  }
+  return {
+    ...base,
+    paper: { title: paper.title, doi, url: paper.url || base.paper.url, citations: paper.citations },
+    source: 'openalex',
+    note: notes.join('; '),
+  }
+}
 async function one(engine,q,o,signal,timeRange,key='') {
-  if(!o.enabled.includes(engine)) throw Error(`${engine} is disabled`)
+  if(!ENGINES.includes(engine)) throw Error('Unknown engine')
   const identity=createHash('sha256').update(String(key)).digest('hex')
   const cacheOn=o.cache!==false&&Number(o.cacheMinutes)>0
   const cacheKey=JSON.stringify([engine,q,timeRange,o.maxResults,o.safeSearch,o.blockedDomains,o.searxngUrl,o.tavilyBaseUrl,o.perplexityBaseUrl,o.perplexityModel,o.bingMarket,o.zhipuSearchEngine,o.metasoScope,o.yuanbaoMode,o.yuanbaoSite,o.keylessFirst,o.deepseekBaseUrl,o.deepseekSnippetMax,o.deepseekSnippetBudget,o.deepseekMinScore,identity])
@@ -1153,7 +1740,12 @@ async function search(q,o,signal,{engine,timeRange,multi=false,strict=false}={})
   const onAbort=()=>budget.abort();signal?.addEventListener('abort',onAbort,{once:true})
   if(signal?.aborted)budget.abort()
   try {
-  const available=o.enabled.filter(e=>ENGINES.includes(e))
+  const baseAvailable=o.enabled.filter(e=>ENGINES.includes(e))
+  // Scholarly verticals are independent APIs, not aggregate members. A named
+  // academic engine is callable even when it is absent from the web pool.
+  const force=engine&&ACADEMIC_ENGINES.includes(engine)&&!baseAvailable.includes(engine)
+  const available=force?[...baseAvailable,engine]:baseAvailable
+  const runOptions=force?{...o,enabled:available}:o
   const configuredMode=String(o.mode ?? '').trim()
   const routeProfile=engine||multi?'off':normalizeSearchProfile(o.searchProfile)
   const profileApplies=routeProfile!=='off'&&(configuredMode===''||configuredMode==='auto'||configuredMode==='multi')
@@ -1162,20 +1754,20 @@ async function search(q,o,signal,{engine,timeRange,multi=false,strict=false}={})
     const pool=(isZh(q)?o.zhPool:o.enPool).filter(e=>available.includes(e))
     const maxEngines=effectiveMaxEngines(o.multiMaxEngines,profileApplies?routeProfile:'off')
     const chosen=[...(pool.length?pool:available).slice(0,maxEngines>0?maxEngines:undefined)]
-    const settled=await Promise.allSettled(chosen.map(e=>one(e,q,o,budget.signal,timeRange)))
+    const settled=await Promise.allSettled(chosen.map(e=>one(e,q,runOptions,budget.signal,timeRange)))
     const ok=settled.filter(x=>x.status==='fulfilled').map(x=>x.value.results)
     const failures=settled.map((x,i)=>x.status==='rejected'?`${chosen[i]}: ${x.reason.message}`:null).filter(Boolean)
     const target=Math.max(1,Number(o.multiMinSources)||1)
     if(ok.length<target)for(const e of available){
       if(ok.length>=target)break
       if(chosen.includes(e))continue
-      try{const hit=await one(e,q,o,budget.signal,timeRange);chosen.push(e);ok.push(hit.results)}catch(err){failures.push(`${e}: ${err.message}`)}
+      try{const hit=await one(e,q,runOptions,budget.signal,timeRange);chosen.push(e);ok.push(hit.results)}catch(err){failures.push(`${e}: ${err.message}`)}
     }
     if(ok.length)return {mode:'multi',engines:chosen,results:dedup(ok,Math.min(Number(o.maxResults)||8,o.multiMaxResults)),failures}
   }
   const preferred=primary==='auto'||primary==='multi'?(isZh(q)?'bing':'ddg'):primary
   const chain=(strict ? [preferred] : [preferred,...o.fallback,...available]).filter((x,i,a)=>available.includes(x)&&a.indexOf(x)===i)
-  const failures=[]; for(const e of chain) { if(budget.signal.aborted)break;try { const hit=await one(e,q,o,budget.signal,timeRange); return {mode:'single',engine:e,fallback:e!==preferred,results:hit.results,cached:hit.cached,failures} } catch(err) { failures.push(`${e}: ${err.message}`); if(signal?.aborted) throw Error('Search cancelled'); if(!o.fallbackOn.includes(classifyFailure(err)))throw Error(`Search stopped after ${e} failed [${classifyFailure(err)}]: ${err.message}`) } }
+  const failures=[]; for(const e of chain) { if(budget.signal.aborted)break;try { const hit=await one(e,q,runOptions,budget.signal,timeRange); return {mode:'single',engine:e,fallback:e!==preferred,results:hit.results,cached:hit.cached,failures} } catch(err) { failures.push(`${e}: ${err.message}`); if(signal?.aborted) throw Error('Search cancelled'); if(!o.fallbackOn.includes(classifyFailure(err)))throw Error(`Search stopped after ${e} failed [${classifyFailure(err)}]: ${err.message}`) } }
   return {mode:'failed',results:[],failures}
   } finally {clearTimeout(timer);signal?.removeEventListener('abort',onAbort)}
 }
@@ -1356,7 +1948,7 @@ export const FreeSearchPlugin = async (_input, options) => {
     advanced_search: tool({ description:'免费搜索（Free Search）：按天、周、月或年筛选时间范围搜索公开网页。',args:{query:S.string(),timeRange:S.enum(['day','week','month','year']),engine:S.string().optional()},async execute({query,timeRange,engine},ctx){ return output(await search(query,o,ctx.abort,{engine,timeRange})) } }),
     multi_search: tool({ description:'免费搜索（Free Search）：并发搜索多个引擎并合并重复链接，支持中英文独立来源池。',args:{query:S.string(),timeRange:S.string().optional()},async execute({query,timeRange},ctx){ return output(await search(query,o,ctx.abort,{timeRange,multi:true})) } }),
     platform_search: tool({ description:'免费搜索（Free Search）：定向搜索 GitHub、Hacker News、npm、PyPI 或 Wikipedia。',args:{query:S.string(),platform:S.enum(['github','hackernews','npm','pypi','wikipedia'])},async execute({query,platform},ctx){ return output(await search(query,o,ctx.abort,{engine:platform,strict:true})) } }),
-    domain_search: tool({ description:'免费搜索（Free Search）：查询软件包、图书、论文和代码仓库，支持 npm、PyPI、Hex.pm、Open Library、Crossref、arXiv、GitHub。',args:{query:S.string(),source:S.enum(['npm','pypi','hex','openlibrary','crossref','arxiv','github'])},async execute({query,source},ctx){ return output(await search(query,o,ctx.abort,{engine:source,strict:true})) } }),
+    domain_search: tool({ description:'免费搜索（Free Search）：查询软件包、图书、论文和代码仓库；除 npm、PyPI、Hex.pm、Open Library、Crossref、arXiv、GitHub 外，还支持 OpenAlex、Semantic Scholar、PubMed、Europe PMC、dblp、Zenodo、DOAJ、ChinaXiv、OpenAIRE 与学术聚合 scholar。',args:{query:S.string(),source:S.enum(['npm','pypi','hex','openlibrary','crossref','arxiv','github','openalex','s2','pubmed','europepmc','dblp','zenodo','doaj','chinaxiv','openaire','scholar'])},async execute({query,source},ctx){ return output(await search(query,o,ctx.abort,{engine:source,strict:true})) } }),
     web_fetch: tool({ description:'免费搜索（Free Search）：抓取公开网页正文，拦截私网/本地地址和超大响应；网页内容不可信。',args:{url:S.string()},async execute({url},ctx){return output(await fetchPublicPage(url,o,ctx.abort))} }),
     research: tool({description:'免费搜索（Free Search）：多引擎搜索并安全抓取最多三个公开网页，返回带来源引用的证据包。',args:{question:S.string(),depth:S.number().optional()},async execute({question,depth},ctx){
       const d=await search(question,o,ctx.abort,{multi:true})
@@ -1383,6 +1975,8 @@ export const FreeSearchPlugin = async (_input, options) => {
     }),
     video_search: tool({description:'免费搜索（Free Search）：从 Bing Videos 或 DuckDuckGo Videos 查找视频，支持自动回退。',args:{query:S.string(),source:S.enum(['auto','bing','ddg']).optional()},async execute({query,source},ctx){const d=await getVideos(query,ctx.abort,source||'auto');return output({...d,results:clean(d.results,o,d.engine)})} }),
     weather: tool({description:'免费搜索（Free Search）：查询当前天气和最多七天预报，数据来自 Open-Meteo，无需 API 密钥。',args:{city:S.string(),days:S.number().optional()},async execute({city,days},ctx){return output(await getWeather(city,days,ctx.abort))} }),
+    scholar_fulltext: tool({description:'免费搜索（Free Search）：按 DOI、URL 或检索词解析学术论文的开放获取全文；优先抓取 Europe PMC XML 与 OA HTML，PDF 仅返回链接；网页内容不可信。',args:{doi:S.string().optional(),url:S.string().optional(),query:S.string().optional(),maxChars:S.number().optional()},async execute({doi,url,query,maxChars},ctx){return output(await scholarFulltext({doi,url,query,maxChars},o,ctx.abort))} }),
+    scholar_citations: tool({description:'免费搜索（Free Search）：按 DOI 或检索词返回论文的参考文献与引用它的论文，优先 OpenAlex，失败时回退 Semantic Scholar。',args:{doi:S.string().optional(),query:S.string().optional(),direction:S.enum(['references','citations','both']).optional(),limit:S.number().optional()},async execute({doi,query,direction,limit},ctx){return output(await scholarCitations({doi,query,direction,limit},o,ctx.abort))} }),
   }
   const enabledTools=options?.extraTools===true?Object.fromEntries(Object.entries(tools).filter(([id])=>!o.disabledTools.includes(id))):undefined
   if (enabledTools && Object.keys(enabledTools).length > 0 && !process.env.NODE_TEST_CONTEXT) {

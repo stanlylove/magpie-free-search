@@ -16,11 +16,11 @@ test('Magpie 只声明 settings 面板，不注册独立插件页面', () => {
   const p = JSON.parse(readFileSync(new URL('./package.json', import.meta.url)))
   assert.equal(p.magpie.name, '免费搜索')
   assert.ok(Buffer.byteLength(p.magpie.name, 'utf8') <= 80)
-  assert.match(p.magpie.summary.zh, /41/)
+  assert.match(p.magpie.summary.zh, /51/)
   assert.match(p.magpie.summary.zh, /21/)
   assert.ok(Buffer.byteLength(p.magpie.summary.zh, 'utf8') <= 300)
   assert.ok(p.magpie.summary.en)
-assert.equal(p.version, '0.10.3')
+assert.equal(p.version, '0.10.4')
   assert.equal(p.magpie.panels[0].slot, 'settings')
   assert.equal(p.magpie.panels[0].file, 'page/index.html')
   assert.equal(p.magpie.page, undefined)
@@ -57,8 +57,8 @@ test('设置页来源筛选只改变显示，滚轮到边界后联动外层', ()
 
 test('工具注册、定向搜索与缓存命中', async () => {
   const { tool } = await FreeSearchPlugin({}, { enabled: ['npm'], mode: 'npm', extraTools:true })
-  assert.equal(Object.keys(tool).length, 11)
-  for (const id of ['web_search','advanced_search','multi_search','platform_search','domain_search','web_fetch','research','free_search_test','cache_search','video_search','weather'])
+  assert.equal(Object.keys(tool).length, 13)
+  for (const id of ['web_search','advanced_search','multi_search','platform_search','domain_search','web_fetch','research','free_search_test','cache_search','video_search','weather','scholar_fulltext','scholar_citations'])
     assert.match(tool[id].description, /^免费搜索（Free Search）：/, id)
   assert.match(tool.web_fetch.description, /私网/)
   assert.deepEqual(tool.web_search.args.required,['query'])
@@ -76,7 +76,7 @@ test('工具注册、定向搜索与缓存命中', async () => {
 test('Magpie 原生 search hook 免密钥注册、尊重结果数量', async () => {
   const hooks = await FreeSearchPlugin({}, {enabled:['npm'],mode:'npm'})
   assert.equal(hooks.tool,undefined)
-  assert.equal(Object.keys(hooks.search).length,42)
+  assert.equal(Object.keys(hooks.search).length,52)
   assert.equal(hooks.search.free.keyOptional,true)
   let calls = 0
   await withFetch(async()=>{ calls++; return json(npmData) },async()=>{
@@ -328,7 +328,7 @@ test('21 个密钥来源均默认关闭，注册为独立搜索 API 且要求密
   }
   assert.equal(hooks.search.free.keyOptional,true)
   const aggregateIds=['bing','ddg','ddg-lite','searxng','wikipedia','github','hackernews','npm','pypi','hex','openlibrary','crossref','arxiv','anysearch','tavily','firecrawl','you','exa','parallel','keenable']
-  assert.equal(Object.keys(hooks.search).length,aggregateIds.length+keyed.length+1)
+  assert.equal(Object.keys(hooks.search).length,aggregateIds.length+10+keyed.length+1)
   await withFetch(async()=>{throw Error('network must not be called')},async()=>{
     for(const id of keyed)await assert.rejects(hooks.search[id].execute({query:'missing key',count:1,key:''},context()),/requires an API key/)
   })
@@ -821,7 +821,7 @@ test('扩展工具可单独关闭，未勾选的工具不会注册', async () =>
   assert.equal(tool.weather,undefined)
   assert.equal(tool.video_search,undefined)
   assert.ok(tool.web_search)
-  assert.equal(Object.keys(tool).length,9)
+  assert.equal(Object.keys(tool).length,11)
 })
 
 test('Crossref 对完整 DOI 做精确查询，并拒绝返回其他作品', async () => {
@@ -890,6 +890,124 @@ test('Crossref/arXiv 返回学术元数据（作者、期刊、DOI、引用数�
     assert.deepEqual(hit.authors,['Ada Lovelace','Alan Turing'])
     assert.equal(hit.doi,'10.1000/xyz')
     assert.equal(hit.oaUrl,'https://arxiv.org/pdf/2401.12345')
+  })
+})
+
+test('学术来源注册为独立搜索 API，默认不进入网页聚合池', async () => {
+  const hooks=await FreeSearchPlugin({}, {enabled:[]})
+  const ids=['openalex','s2','pubmed','europepmc','dblp','zenodo','doaj','chinaxiv','openaire','scholar']
+  for(const id of ids){
+    assert.equal(hooks.search[id].keyOptional,true,id)
+    assert.match(hooks.search[id].name,/Free Search$/,id)
+  }
+  assert.equal(Object.keys(hooks.search).length,52)
+})
+
+test('OpenAlex 与 Semantic Scholar 离线结果带 DOI、作者、引用与 OA 链接', async () => {
+  const hooks=await FreeSearchPlugin({}, {enabled:[]})
+  const openalex={results:[{id:'https://openalex.org/W1',doi:'https://doi.org/10.1001/openalex',display_name:'OpenAlex paper',publication_year:2024,cited_by_count:12,authorships:[{author:{display_name:'Ada Lovelace'}}],primary_location:{source:{display_name:'Journal of Tests'}},best_oa_location:{pdf_url:'https://example.com/openalex.pdf'},abstract_inverted_index:{Hello:[0],world:[1]}}]}
+  const s2={data:[{paperId:'abc',title:'S2 paper',year:2023,abstract:'abstract',citationCount:5,authors:[{name:'Grace Hopper'}],venue:'Conf',externalIds:{DOI:'10.1002/s2'},openAccessPdf:{url:'https://example.com/s2.pdf'},url:'https://example.com/s2'}]}
+  await withFetch(async url=>{
+    if(String(url).includes('api.openalex.org'))return json(openalex)
+    if(String(url).includes('api.semanticscholar.org'))return json(s2)
+    throw Error(`unexpected ${url}`)
+  },async()=>{
+    const a=await hooks.search.openalex.execute({query:'openalex fixture',count:1,key:''},context())
+    assert.equal(a[0].title,'OpenAlex paper')
+    assert.match(a[0].text,/doi:10\.1001\/openalex/)
+    assert.match(a[0].text,/Ada Lovelace/)
+    assert.match(a[0].text,/OA: https:\/\/example\.com\/openalex\.pdf/)
+    const b=await hooks.search.s2.execute({query:'s2 fixture',count:1,key:''},context())
+    assert.equal(b[0].title,'S2 paper')
+    assert.match(b[0].text,/doi:10\.1002\/s2/)
+    assert.match(b[0].text,/cited 5/)
+  })
+})
+
+test('PubMed、Europe PMC、dblp、Zenodo、DOAJ、ChinaXiv 与 OpenAIRE 可解析', async () => {
+  const hooks=await FreeSearchPlugin({}, {enabled:[]})
+  const responses={
+    'esearch.fcgi':{esearchresult:{idlist:['123']}},
+    'esummary.fcgi':{result:{'123':{title:'PubMed paper',source:'J',pubdate:'2022',authors:[{name:'C'}],articleids:[{idtype:'doi',value:'10.1003/pubmed'},{idtype:'pmc',value:'PMC1'}],fulljournalname:'Journal'}}},
+    'europepmc':{resultList:{result:[{source:'MED',id:'1',doi:'10.1004/epmc',title:'Europe PMC paper',abstractText:'abstract',firstPublicationDate:'2021-01-01',authorString:'D, E',journalTitle:'J',citedByCount:3,isOpenAccess:'Y',pmcid:'PMC2'}]}},
+    'dblp.org':{result:{hits:{hit:[{info:{title:'DBLP paper',venue:'ICSE',year:'2020',doi:'10.1005/dblp',authors:{author:[{text:'F'}]}}}]}}},
+    'zenodo.org':{hits:{hits:[{id:1,metadata:{title:'Zenodo paper',publication_date:'2019-01-01',creators:[{name:'G'}],doi:'10.1006/zenodo'},files:[{key:'paper.pdf',links:{self:'https://example.com/zenodo.pdf'}}]}]}},
+    'doaj.org':{results:[{bibjson:{title:'DOAJ paper',year:'2018',link:[{url:'https://example.com/doaj'}],identifier:[{type:'doi',id:'10.1007/doaj'}],author:[{name:'H'}],journal:{title:'J'}}}]},
+    'chinarxiv.org':{data:[{title:'ChinaXiv paper',abstract:'abstract',date:'2017-01-01',authors:['I'],_links:{self:'/abs/1',pdf:'/pdf/1'}}]},
+    'api.openaire.eu':{response:{results:{result:[{metadata:{'oaf:entity':{'oaf:result':{title:{$:'OpenAIRE paper'},description:{$:'abstract'},dateofacceptance:{$:'2016-01-01'},creator:[{$:'J'}],children:{instance:[{url:[{$:'https://example.com/openaire'}],alternateidentifier:[{'@classid':'doi','$':'10.1008/openaire'}]}]},measure:[{'@id':'citationCount','@score':'2'}]}}}}]}}},
+  }
+  await withFetch(async url=>{
+    const target=String(url)
+    for(const [key,value] of Object.entries(responses))if(target.includes(key))return json(value)
+    throw Error(`unexpected ${target}`)
+  },async()=>{
+    const cases=[['pubmed','PubMed paper','10.1003/pubmed'],['europepmc','Europe PMC paper','10.1004/epmc'],['dblp','DBLP paper','10.1005/dblp'],['zenodo','Zenodo paper','10.1006/zenodo'],['doaj','DOAJ paper','10.1007/doaj'],['chinaxiv','ChinaXiv paper',''],['openaire','OpenAIRE paper','10.1008/openaire']]
+    for(const [id,title,doi] of cases){
+      const pages=await hooks.search[id].execute({query:'scholar fixture',count:1,key:''},context())
+      assert.equal(pages[0].title,title,id)
+      if(doi)assert.match(pages[0].text,new RegExp(`doi:${doi.replace('.','\\.')}`),id)
+    }
+  })
+})
+
+test('scholar 聚合核心来源并按 DOI 去重', async () => {
+  const hooks=await FreeSearchPlugin({}, {enabled:[]})
+  const atom='<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom"><entry><id>http://arxiv.org/abs/2401.12345</id><title>arXiv paper</title><summary>abstract</summary><published>2024-01-02T00:00:00Z</published><author><name>Ada</name></author></entry></feed>'
+  await withFetch(async url=>{
+    const target=String(url)
+    if(target.includes('api.openalex.org'))return json({results:[{id:'https://openalex.org/W1',doi:'https://doi.org/10.1009/merge',display_name:'Merged paper',publication_year:2020,cited_by_count:4,authorships:[{author:{display_name:'Ada'}}]}]})
+    if(target.includes('api.crossref.org'))return json({message:{items:[{DOI:'10.1009/merge',title:['Merged paper'],issued:{'date-parts':[[2020]]},author:[{given:'Ada'}],'container-title':['J'],'is-referenced-by-count':4}]}})
+    if(target.includes('export.arxiv.org'))return new Response(atom,{status:200,headers:{'content-type':'application/atom+xml'}})
+    if(target.includes('api.semanticscholar.org'))return json({data:[]})
+    throw Error(`unexpected ${target}`)
+  },async()=>{
+    const rows=await hooks.search.scholar.execute({query:'machine learning',count:3,key:''},context())
+    assert.equal(rows[0].title,'Merged paper')
+    assert.match(rows[0].text,/doi:10\.1009\/merge/)
+    assert.ok(rows.some(row=>row.title==='arXiv paper'))
+  })
+})
+
+test('scholar_fulltext 解析 DOI 的 OA HTML 全文', async () => {
+  const {tool}=await FreeSearchPlugin({}, {extraTools:true})
+  const body=`<html><body><article><p>${'Unique open access full text phrase. '.repeat(10)}</p></article></body></html>`
+  await withFetch(async (url,init)=>{
+    const target=String(url)
+    if(target.includes('api.openalex.org/works/'))return json({display_name:'Fulltext Paper',best_oa_location:{landing_page_url:'https://example.com/article'},primary_location:{}})
+    if(target.includes('europepmc'))return json({resultList:{result:[]}})
+    if(target==='https://example.com/article')return new Response(body,{status:200,headers:{'content-type':'text/html; charset=utf-8'}})
+    throw Error(`unexpected ${target}`)
+  },async()=>{
+    const r=JSON.parse(await tool.scholar_fulltext.execute({doi:'10.1000/full',maxChars:2000},context()))
+    assert.equal(r.kind,'html')
+    assert.equal(r.doi,'10.1000/full')
+    assert.match(r.text,/Unique open access full text phrase/)
+    assert.equal(r.truncated,false)
+  })
+})
+
+test('scholar_citations 返回参考文献与被引论文', async () => {
+  const {tool}=await FreeSearchPlugin({}, {extraTools:true})
+  await withFetch(async url=>{
+    const target=String(url)
+    if(target.includes('api.openalex.org/works/https://doi.org/'))return json({id:'https://openalex.org/W1',doi:'https://doi.org/10.1000/cite',display_name:'Cited paper',publication_year:2020,cited_by_count:10,referenced_works:['https://openalex.org/W2'],authorships:[]})
+    if(target.includes('filter=openalex_id:'))return json({results:[{id:'https://openalex.org/W2',doi:'https://doi.org/10.1000/ref',display_name:'Reference',publication_year:2019,cited_by_count:3,authorships:[]}]})
+    if(target.includes('filter=cites:'))return json({results:[{id:'https://openalex.org/W3',doi:'https://doi.org/10.1000/cited',display_name:'Citing paper',publication_year:2021,cited_by_count:1,authorships:[]}]})
+    throw Error(`unexpected ${target}`)
+  },async()=>{
+    const r=JSON.parse(await tool.scholar_citations.execute({doi:'10.1000/cite'},context()))
+    assert.equal(r.paper.doi,'10.1000/cite')
+    assert.equal(r.references[0].doi,'10.1000/ref')
+    assert.equal(r.citations[0].doi,'10.1000/cited')
+    assert.equal(r.source,'openalex')
+  })
+})
+
+test('scholar 工具缺少 DOI、URL 或检索词时快速失败且不联网', async () => {
+  const {tool}=await FreeSearchPlugin({}, {extraTools:true})
+  await withFetch(async()=>{throw Error('network must not be called')},async()=>{
+    await assert.rejects(tool.scholar_fulltext.execute({},context()),/one of doi, url or query/i)
+    await assert.rejects(tool.scholar_citations.execute({},context()),/one of doi or query/i)
   })
 })
 

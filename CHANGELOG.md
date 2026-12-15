@@ -2,6 +2,31 @@
 
 本项目的插件版本、Git 标签和 GitHub Release 使用同一个版本号。每条记录同时标注本次同步的上游 `DDDMUC/dsh-free-search` 版本与提交，便于核对移植范围。
 
+## 0.10.4 — 2026-12-15
+
+上游基线：`DDDMUC/dsh-free-search` `1.2.1`（提交 `b837b2a`）
+
+### 新增
+
+- 学术垂直来源：OpenAlex、Semantic Scholar、PubMed、Europe PMC、dblp、Zenodo、DOAJ、ChinaXiv、OpenAIRE。
+- `scholar` 学术聚合来源：并发核心来源，按 DOI / 标题去重，使用倒数排名融合排序；生物医学查询追加 PubMed / Europe PMC，中文查询追加 OpenAIRE。
+- `scholar_fulltext` 工具：按 DOI、URL 或检索词解析 OA 全文，优先 Europe PMC XML 和 OA HTML；PDF 只返回链接。
+- `scholar_citations` 工具：返回参考文献与被引论文，优先 OpenAlex，失败时回退 Semantic Scholar。
+- `domain_search` 支持全部学术来源；设置页新增学术来源清单与筛选。
+
+### 安全
+
+- 学术来源沿用结果 URL 白名单、私网地址拦截、重定向次数、响应大小和超时限制。
+- 全文抓取只接受 HTML/XML/纯文本；PDF 不解析；不访问本机或私有地址。
+- 学术来源不进入默认网页聚合池，避免一次普通搜索扇出到多个受限 API。
+
+### 验证
+
+- `node --check index.mjs`、`node --check page/app.js`：通过。
+- `node --test test.mjs`：92 项全部通过，0 失败；新增 10 个学术来源、聚合去重、全文与引用工具用例。
+- 全部测试使用 mock `fetch`，未调用真实供应商接口。
+- Magpie `0.1.6494` 本地加载：52 个搜索入口、13 个扩展工具；真实调用 OpenAlex 搜索、`scholar_citations` 和 `scholar_fulltext` 均成功。测试后已移除临时本地插件并恢复原 GitHub 插件配置。
+
 ## 0.10.3 — 2026-12-15
 
 上游基线：`DDDMUC/dsh-free-search` `1.2.1`（提交 `b837b2a`）

@@ -14,7 +14,7 @@
         <div class="eyebrow">MAGPIE PLUGIN · FREE SEARCH</div>
         <h1>免费搜索 · 设置</h1>
       </div>
-      <p class="lede">41 个独立搜索 API（20 个免密钥、21 个需密钥）与 1 个聚合来源。密钥请在 Magpie 搜索 API 中填写，不要填在本页。</p>
+      <p class="lede">51 个独立搜索 API（30 个免密钥、21 个需密钥）与 1 个聚合来源。密钥请在 Magpie 搜索 API 中填写，不要填在本页。</p>
     </header>
     <ul class="summary" aria-label="来源概览">
       <li><strong id="badge-total">0</strong> 独立来源</li>
@@ -25,7 +25,7 @@
 
     <p class="notice">
       <strong>接入方式：</strong>在「设置 → 模型 → 联网搜索 → 搜索 API」添加 <code>magpie-free-search-port:free</code> 或任一独立来源。
-      需密钥来源默认关闭，不进入聚合池或回退链。保存后请关闭并重新开启插件使配置生效。
+      需密钥来源默认关闭，不进入聚合池或回退链；学术来源是独立垂直搜索，也不进入网页聚合池。保存后请关闭并重新开启插件使配置生效。
     </p>
     <div id="status" role="status" aria-live="polite">正在读取 Magpie 插件设置…</div>
 
@@ -170,6 +170,22 @@
         </div>
         <div id="engines" class="checks"></div>
         <p id="engineFilterEmpty" class="hint filter-empty" hidden>没有匹配的来源。筛选只影响显示，不改变启用状态。</p>
+      </section>
+
+      <section class="panel" aria-labelledby="scholar-title">
+        <h2 id="scholar-title">学术来源 <span class="meta">独立 / 免密钥</span></h2>
+        <p class="hint">OpenAlex、Semantic Scholar、PubMed 等按需单独添加；scholar 会并发聚合核心来源并按 DOI / 标题去重。</p>
+        <details>
+          <summary>查看 10 个学术来源</summary>
+          <p class="hint">在 Magpie 搜索 API 中单独添加；不需要密钥，但可能受供应商速率限制。</p>
+          <div class="filterbar">
+            <input id="scholarFilter" type="search" placeholder="按名称或 ID 筛选来源" aria-label="按名称或 ID 筛选学术来源" autocomplete="off" spellcheck="false">
+            <button id="scholarFilterClear" class="filter-clear" type="button" hidden>清除筛选</button>
+            <span id="scholarFilterCount" class="filter-count" aria-live="polite"></span>
+          </div>
+          <div id="scholar" class="keyed"></div>
+          <p id="scholarFilterEmpty" class="hint filter-empty" hidden>没有匹配的来源。筛选只影响显示，不改变 Magpie 搜索 API 配置。</p>
+        </details>
       </section>
 
       <section class="panel wide" aria-labelledby="engine-settings-title">

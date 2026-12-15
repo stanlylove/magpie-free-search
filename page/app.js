@@ -1,6 +1,7 @@
 // 普通脚本而非 module：Magpie 的沙盒 iframe 可能具有不透明 origin，module 加载会触发 CORS。
 ;(async () => {
   const ids = ['bing','ddg','ddg-lite','searxng','wikipedia','github','hackernews','npm','pypi','hex','openlibrary','crossref','arxiv','anysearch','tavily','firecrawl','you','exa','parallel','keenable']
+  const scholar = ['openalex','s2','pubmed','europepmc','dblp','zenodo','doaj','chinaxiv','openaire','scholar']
   const keyed = ['brave','zhipu','serpbase','serper','serply','outcrawl','specstream','tapline','searchapi','serpapi','deepseek-tools','perplexity','tinyfish','jina','baidu','doubao','kimi','aliyun','metaso','yuanbao','webz']
   const failureClasses = [
     ['quota','额度/预算耗尽'],
@@ -22,6 +23,8 @@
     ['cache_search','缓存检索','搜索本进程缓存的结果和正文'],
     ['video_search','视频搜索','Bing Videos 与 DuckDuckGo Videos'],
     ['weather','天气','Open-Meteo 当前天气和最多 7 天预报'],
+    ['scholar_fulltext','学术全文','按 DOI、URL 或检索词抓取开放获取全文'],
+    ['scholar_citations','引用图谱','按 DOI 查询参考文献与被引论文'],
   ]
   const defaults = {
     mode:'auto',
@@ -60,8 +63,8 @@
   const $ = id => document.getElementById(id)
   const split = s => s.split(',').map(x=>x.trim()).filter(Boolean)
   const count = (id, value) => { const el = $(id); if (el) el.textContent = String(value) }
-  count('badge-total', ids.length + keyed.length)
-  count('badge-free', ids.length)
+  count('badge-total', ids.length + scholar.length + keyed.length)
+  count('badge-free', ids.length + scholar.length)
   count('badge-keyed', keyed.length)
   count('badge-tools', tools.length)
   const status = (message, state = 'info') => {
@@ -138,6 +141,7 @@
     const o = { ...defaults, ...(await magpie.options.get() || {}) }
     for (const id of ids) if (![...$('mode').options].some(option => option.value === id)) $('mode').add(new Option(id, id))
     $('engines').innerHTML = ids.map(id=>`<label data-filter-text="${id}"><input type="checkbox" value="${id}">${id}</label>`).join('')
+    if ($('scholar')) $('scholar').innerHTML = scholar.map(id=>`<code data-filter-text="${id}">magpie-free-search-port:${id}</code>`).join('')
     $('keyed').innerHTML = keyed.map(id=>`<code data-filter-text="${id}">magpie-free-search-port:${id}</code>`).join('')
     $('fallbackOn').innerHTML = failureClasses.map(([id,label])=>`<label><input type="checkbox" value="${id}"><span>${label}</span></label>`).join('')
     $('tools').innerHTML = tools.map(([id,label,hint])=>`<label><input type="checkbox" value="${id}"><span><strong>${label}</strong><small class="hint">${hint}</small></span></label>`).join('')
@@ -174,6 +178,7 @@
       apply()
     }
     setupFilter('engineFilter', 'engineFilterClear', 'engineFilterCount', 'engineFilterEmpty', 'engines')
+    setupFilter('scholarFilter', 'scholarFilterClear', 'scholarFilterCount', 'scholarFilterEmpty', 'scholar')
     setupFilter('keyedFilter', 'keyedFilterClear', 'keyedFilterCount', 'keyedFilterEmpty', 'keyed')
     const render = value => {
       for (const id of ['mode','searchProfile','safeSearch','cacheMinutes','maxResults','bingMarket','multiMaxEngines','multiMinSources','multiMaxResults','deepseekSnippetMax','deepseekSnippetBudget','deepseekMinScore','searxngUrl','tavilyBaseUrl','perplexityBaseUrl','perplexityModel','deepseekBaseUrl','zhipuSearchEngine','metasoScope','yuanbaoMode','yuanbaoSite']) $(id).value = value[id] ?? ''
