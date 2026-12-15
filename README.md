@@ -2,11 +2,12 @@
 
 通过 Magpie 原生 `search` hook 注册 **41 个独立搜索来源**和 **1 个聚合来源**，共 42 个搜索入口。无需为 Agent 配置 MCP，也不会改写 Magpie 已有的搜索设置。
 
-当前版本：`0.10.2`。最近同步的上游基线：[`DDDMUC/dsh-free-search`](https://github.com/DDDMUC/dsh-free-search) `1.1.2`（提交 `5e54d3f`）。完整更新历史见 [`CHANGELOG.md`](CHANGELOG.md)。
+当前版本：`0.10.3`。最近同步的上游基线：[`DDDMUC/dsh-free-search`](https://github.com/DDDMUC/dsh-free-search) `1.2.1`（提交 `b837b2a`）。完整更新历史见 [`CHANGELOG.md`](CHANGELOG.md)。
 
 - **20 个免密钥来源**：可参与聚合、自动回退和语言池；AnySearch、Tavily、Firecrawl、You.com、Exa、Parallel、Keenable 也接受可选密钥。
 - **21 个需密钥来源**：只作为独立搜索 API 提供，默认关闭，不进入聚合、回退链或语言池；缺少密钥时不会发起请求。
 - **结果处理**：按 URL 去重，并按可注册域名轮转，减少单一网站占满首屏。
+- **学术元数据**：Crossref 与 arXiv 结果附带作者、期刊/会议、DOI、被引次数与开放获取 PDF 链接（`domain_search` 的结构化字段，原生搜索文本中以 `[作者 · 期刊 · cited N · doi:… · OA: …]` 呈现）。
 - **搜索强度**：`searchProfile` 提供跟随默认模式（`off`）、单引擎（`fast` / `balanced`）和多引擎（`deep`）四档；只在 `mode` 为 Auto / Multi 时接管路由，点名具体引擎时始终以引擎为准。`deep` 未设置并发上限时默认使用 6 个来源。
 - **扩展工具**：网页抓取、研究、视频、天气等 11 个工具默认关闭，可在设置页逐个选择。
 - **抓取正文抽取**：可选开启（`extract: simple`），抓取后剔除导航、侧栏、页脚与评论区；代码块里的内联标注标签（twoslash、MDN 一类 `<button>`）只保留文字，不会丢标识符；抽取失败自动回退原内容，默认关闭。
@@ -63,7 +64,7 @@ magpie plugin add /绝对路径/magpie-free-search
 
 **需密钥来源：** Brave、智谱、SerpBase、Serper、Serply、Outcrawl、SpecStream、Tapline、SearchApi、SerpApi、DeepSeek 原生搜索、Perplexity、TinyFish、Jina、百度千帆、豆包、Kimi、阿里云百炼、秘塔、腾讯元宝、Webz.io。
 
-**未移植：** DSH 搜索代理隧道、浏览器渲染、提示词注入、活动面板、侧栏、斜杠命令和 MCP 服务端；这些能力依赖 DSH 私有接口。本插件只使用 Magpie `search` hook、设置面板和可选插件工具。
+**未移植：** 上游 `1.2.x` 新增的学术聚合来源（OpenAlex、Semantic Scholar、PubMed、Europe PMC、dblp、Zenodo、DOAJ、ChinaXiv）、`scholar_fulltext` / `scholar_citations` 工具，以及 DSH 搜索代理隧道、浏览器渲染、提示词注入、活动面板、侧栏、斜杠命令和 MCP 服务端；这些能力依赖 DSH 私有接口或会改变本插件的工具与来源清单。
 
 ## 搜索来源
 

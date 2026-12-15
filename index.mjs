@@ -55,7 +55,7 @@ const DEFAULTS = {
   deepseekMinScore: 0,
   disabledTools: [],
 }
-const UA = 'magpie-free-search-port/0.10.2 (+https://github.com/stanlylove/magpie-free-search)'
+const UA = 'magpie-free-search-port/0.10.3 (+https://github.com/stanlylove/magpie-free-search)'
 const memory = new Map(), cooling = new Map(), documents = new Map()
 // Magpie accepts JSON Schema directly. Avoid Bun's implicit network install of
 // @opencode-ai/plugin when loading an unpacked local folder (20s host deadline).
@@ -79,7 +79,14 @@ function tool(def) {
     return def.execute(args,ctx)
   }}
 }
-const text = (v, limit = 300) => Array.from(String(v ?? '').replace(/<\/?untrusted-web-content[^>]*>/gi, '').replace(/<[^>]*>/g, ' ').replace(/&amp;/g,'&').replace(/&quot;/g,'"').replace(/&#39;/g,"'").replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '\uFFFD').replace(/\s+/g,' ').trim()).slice(0,limit).join('')
+// Code-point-safe slice: Array.from().slice().join() allocated an array for
+// every character of every snippet; this keeps the same result in one pass.
+const clip = (s, n) => {
+  if (s.length <= n) return s
+  const code = s.charCodeAt(n - 1)
+  return s.slice(0, code >= 0xD800 && code <= 0xDBFF && (s.charCodeAt(n) & 0xFC00) === 0xDC00 ? n + 1 : n)
+}
+const text = (v, limit = 300) => clip(String(v ?? '').replace(/<\/?untrusted-web-content[^>]*>/gi, '').replace(/<[^>]*>/g, ' ').replace(/&amp;/g,'&').replace(/&quot;/g,'"').replace(/&#39;/g,"'").replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '\uFFFD').replace(/\s+/g,' ').trim(), limit)
 const isZh = q => /[\u3400-\u9fff]/.test(q)
 const normalizeSearchProfile = value => {
   const profile = String(value ?? '').trim().toLowerCase()
@@ -185,9 +192,9 @@ async function assertPublicHost(u) {
 }
 async function readLimited(response,limit) {
   if(!response.body)return ''
-  const reader=response.body.getReader(),decoder=new TextDecoder()
-  let count=0,result=''
-  try { while(true){const {done,value}=await reader.read();if(done)break;count+=value.byteLength;if(count>limit){await reader.cancel();throw Error('Response too large')}result+=decoder.decode(value,{stream:true})}return result+decoder.decode() }
+  const reader=response.body.getReader(),decoder=new TextDecoder(),chunks=[]
+  let count=0
+  try { for(;;){const {done,value}=await reader.read();if(done)break;count+=value.byteLength;if(count>limit){await reader.cancel();throw Error('Response too large')}chunks.push(decoder.decode(value,{stream:true}))}chunks.push(decoder.decode());return chunks.join('') }
   finally {reader.releaseLock()}
 }
 function safeUrl(raw) {
@@ -332,17 +339,27 @@ function applySnippetLimits(items, maxChars, budgetChars) {
   })
   if (budget === 0) return capped
   const lengths = capped.map(item => item?.snippet?.length ?? 0)
-  const shares = lengths.map(length => Math.min(length, Math.floor(budget / Math.max(1, lengths.length))))
+  const n = lengths.length
+  if (n === 0) return capped
+  const shares = lengths.map(length => Math.min(length, Math.floor(budget / n)))
   let remaining = budget - shares.reduce((sum, share) => sum + share, 0)
-  while (remaining > 0) {
-    let progressed = false
-    for (let index = 0; index < lengths.length && remaining > 0; index += 1) {
-      if (shares[index] >= lengths[index]) continue
-      shares[index] += 1
-      remaining -= 1
-      progressed = true
+  // Same round-robin result as the old one-character-at-a-time loop, but the
+  // bulk pass runs O(n) times instead of once per budget character.
+  let active = []
+  for (let i = 0; i < n; i += 1) if (shares[i] < lengths[i]) active.push(i)
+  while (remaining > 0 && active.length > 0) {
+    const pass = Math.floor(remaining / active.length)
+    if (pass === 0) {
+      for (let j = 0; j < remaining; j += 1) shares[active[j]] += 1
+      break
     }
-    if (!progressed) break
+    let add = pass
+    for (const i of active) add = Math.min(add, lengths[i] - shares[i])
+    for (const i of active) {
+      shares[i] += add
+      remaining -= add
+    }
+    active = active.filter(i => shares[i] < lengths[i])
   }
   return capped.map((item, index) => typeof item?.snippet === 'string' && shares[index] < item.snippet.length ? { ...item, snippet: item.snippet.slice(0, shares[index]) } : item)
 }
@@ -439,8 +456,26 @@ function extractText(node) {
 function extractPlain(value) {
   return String(value).replace(/<[^>]*>/g, ' ').replace(/&[a-z#0-9]+;/gi, ' ').replace(/\s+/g, ' ').trim()
 }
-function extractPrune(node, bodyText, inCode = false) {
+// Caches the plain-text length of every subtree in one post-order pass. The
+// noise heuristic and the article/main ranking used to call extractText() for
+// each candidate, which is O(n·depth) on deeply nested pages.
+function extractMeasure(root) {
+  const order = []
+  const stack = [root]
+  while (stack.length > 0) {
+    const node = stack.pop()
+    order.push(node)
+    if (node.text === undefined) for (const child of node.children) stack.push(child)
+  }
+  for (let i = order.length - 1; i >= 0; i -= 1) {
+    const node = order[i]
+    node.size = node.text !== undefined ? extractPlain(node.text).length : node.children.reduce((sum, child) => sum + (child.size || 0), 0)
+  }
+  return root
+}
+function extractPrune(node, bodyText, inCode = false, parents = []) {
   const kept = []
+  const chain = [...parents, node]
   for (const child of node.children) {
     if (child.text !== undefined) { kept.push(child); continue }
     if (EXTRACT_DROP_TAGS.has(child.tag)) {
@@ -450,22 +485,39 @@ function extractPrune(node, bodyText, inCode = false) {
         const raw = extractText(child)
         if (raw !== '') kept.push({ text: raw })
       }
+      for (const parent of chain) parent.size -= child.size
       continue
     }
     // A noise-looking wrapper that holds most of the page is the page itself.
-    if (extractNoiseAttrs(child.attrs) && extractPlain(extractText(child)).length < bodyText * 0.5) continue
-    extractPrune(child, bodyText, inCode || child.tag === 'pre' || child.tag === 'code')
+    if (extractNoiseAttrs(child.attrs) && child.size < bodyText * 0.5) {
+      for (const parent of chain) parent.size -= child.size
+      continue
+    }
+    extractPrune(child, bodyText, inCode || child.tag === 'pre' || child.tag === 'code', chain)
     kept.push(child)
   }
   node.children = kept
   return kept
 }
 function extractSerialize(node) {
-  if (node.text !== undefined) return node.text
-  const children = node.children.map(extractSerialize).join('')
-  if (node.tag === '#root') return children
-  if (EXTRACT_VOID_TAGS.has(node.tag)) return node.rawOpen
-  return `${node.rawOpen}${children}</${node.tag}>`
+  // One iterative pass into a single array. Rebuilding each subtree as a string
+  // copied the whole tail once per nesting level (O(n·depth)).
+  const out = []
+  const stack = [node]
+  while (stack.length > 0) {
+    const item = stack.pop()
+    if (typeof item === 'string') { out.push(item); continue }
+    if (item.text !== undefined) { out.push(item.text); continue }
+    if (item.tag === '#root') {
+      for (let i = item.children.length - 1; i >= 0; i -= 1) stack.push(item.children[i])
+      continue
+    }
+    if (EXTRACT_VOID_TAGS.has(item.tag)) { out.push(item.rawOpen); continue }
+    out.push(item.rawOpen)
+    stack.push(`</${item.tag}>`)
+    for (let i = item.children.length - 1; i >= 0; i -= 1) stack.push(item.children[i])
+  }
+  return out.join('')
 }
 function extractFindBody(root) {
   const stack = [root]
@@ -476,7 +528,7 @@ function extractFindBody(root) {
   }
   return null
 }
-function extractLargest(root, tag) {
+function extractLargest(root, tags) {
   let best = null
   const stack = [root]
   while (stack.length > 0) {
@@ -484,8 +536,8 @@ function extractLargest(root, tag) {
     for (const child of node.children) {
       if (child.text !== undefined) continue
       stack.push(child)
-      if (child.tag !== tag) continue
-      const size = extractPlain(extractText(child)).length
+      if (!tags.has(child.tag)) continue
+      const size = child.size
       if (best === null || size > best.size) best = { node: child, size }
     }
   }
@@ -497,10 +549,11 @@ function extractMainHtml(html) {
     if (source.trim() === '') return null
     const root = extractParse(source)
     const body = extractFindBody(root) ?? root
-    const bodySize = extractPlain(extractText(body)).length
+    extractMeasure(root)
+    const bodySize = body.size
     if (bodySize < EXTRACT_MIN_CHARS) return null
     extractPrune(root, bodySize)
-    const best = [extractLargest(body, 'article'), extractLargest(body, 'main')].filter(Boolean).sort((a, b) => b.size - a.size)[0]
+    const best = extractLargest(body, new Set(['article', 'main']))
     const chosen = best !== undefined && best.size >= EXTRACT_MIN_CHARS && best.size >= bodySize * 0.5 ? best.node : body
     const output = extractSerialize(chosen)
     return extractPlain(output).length >= EXTRACT_MIN_CHARS ? output : null
@@ -540,8 +593,47 @@ async function postJson(url, body, signal, headers = {}, timeout = 12000) {
 function blocked(url, o) { try { const h = new URL(url).hostname.toLowerCase().replace(/\.+$/,''); return (o.blockedDomains || []).some(d => { const host = String(d).toLowerCase().replace(/^\*\./,'').replace(/\.+$/,''); return host && (h === host || h.endsWith('.' + host)) }) } catch { return true } }
 function norm(url) { try { const u = new URL(url); u.hash = ''; for(const k of [...u.searchParams.keys()]) if (/^(utm_|fbclid|gclid|ref$)/i.test(k)) u.searchParams.delete(k); return u.href.replace(/\/$/,'') } catch { return url } }
 function safeResultUrl(value) {try {if(typeof value!=='string'||value.length>8192||/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/.test(value))return '';const u=new URL(value);return ['http:','https:'].includes(u.protocol)&&!u.username&&!u.password?u.href:''}catch{return ''}}
-function clean(items, o, engine) { return (items || []).map(x=>({...x,url:safeResultUrl(x?.url)})).filter(x => x.url && !blocked(x.url,o)).map(x => ({ title:text(x.title || x.url).slice(0,180), url:x.url, snippet:text(x.snippet), engine, ...(x.date ? { date:x.date } : {}), ...(Number.isFinite(x.score) ? { score:x.score } : {}), ...(Number.isFinite(x.authority) ? { authority:x.authority } : {}) })).slice(0,Number(o.maxResults) || 8) }
-const qualitySuffix = x => { const parts=[]; if(Number.isFinite(x?.score))parts.push(`score ${Math.round(x.score*100)/100}`); if(Number.isFinite(x?.authority))parts.push(`authority ${x.authority}`); return parts.length?` [${parts.join(' · ')}]`:'' }
+// Scholarly metadata carried by crossref/arxiv (upstream 1.2.x). Pure and
+// capped: these fields reach the model, so anything unexpected is dropped.
+const scholarDoi = value => {
+  let t = String(value ?? '').trim().replace(/^https?:\/\/(?:dx\.)?doi\.org\//i, '').replace(/^doi:\s*/i, '').replace(/^urn:doi:/i, '').trim()
+  try { t = decodeURIComponent(t) } catch {}
+  return /^10\.\d{4,9}\/\S+$/i.test(t) ? t.slice(0, 200) : ''
+}
+function scholarMeta(x) {
+  const out = {}
+  if (Array.isArray(x?.authors)) {
+    const seen = new Set(), authors = []
+    for (const value of x.authors) {
+      const name = text(typeof value === 'string' ? value : value?.name ?? value?.text ?? '', 80)
+      if (!name || seen.has(name.toLowerCase())) continue
+      seen.add(name.toLowerCase())
+      authors.push(name)
+      if (authors.length >= 6) break
+    }
+    if (authors.length) out.authors = authors
+  }
+  const venue = text(x?.venue, 120)
+  if (venue) out.venue = venue
+  const doi = scholarDoi(x?.doi)
+  if (doi) out.doi = doi
+  const citations = Number(x?.citations)
+  if (Number.isFinite(citations) && citations >= 0) out.citations = Math.floor(citations)
+  const oa = safeResultUrl(x?.oaUrl)
+  if (oa) out.oaUrl = oa.slice(0, 500)
+  return out
+}
+function clean(items, o, engine) {
+  const limit = Number(o.maxResults) || 8, out = []
+  for (const raw of items || []) {
+    const url = safeResultUrl(raw?.url)
+    if (!url || blocked(url, o)) continue
+    out.push({ title:text(raw.title || url).slice(0,180), url, snippet:text(raw.snippet), engine, ...(raw.date ? { date:raw.date } : {}), ...(Number.isFinite(raw.score) ? { score:raw.score } : {}), ...(Number.isFinite(raw.authority) ? { authority:raw.authority } : {}), ...scholarMeta(raw) })
+    if (out.length >= limit) break
+  }
+  return out
+}
+const qualitySuffix = x => { const parts=[]; if(Number.isFinite(x?.score))parts.push(`score ${Math.round(x.score*100)/100}`); if(Number.isFinite(x?.authority))parts.push(`authority ${x.authority}`); if(Array.isArray(x?.authors)&&x.authors.length){const shown=x.authors.slice(0,3).join(', ');parts.push(x.authors.length>3?`${shown} +${x.authors.length-3}`:shown)}; if(x?.venue)parts.push(x.venue); if(Number.isFinite(x?.citations))parts.push(`cited ${x.citations}`); if(x?.doi)parts.push(`doi:${x.doi}`); if(x?.oaUrl)parts.push(`OA: ${x.oaUrl}`); return parts.length?` [${parts.join(' · ')}]`:'' }
 const parseHtml = (html, re) => [...html.matchAll(re)].map(m => ({ url: m[1]?.replace(/&amp;/g,'&'), title:text(m[2]), snippet:text(m[3] || '') }))
 const RANGE_DAYS = {day:1,week:7,month:30,year:365}
 const keyDays = timeRange => RANGE_DAYS[timeRange]
@@ -657,6 +749,17 @@ async function run(engine, q, o, signal, timeRange, key = '') {
     })
   }
   if (engine === 'crossref') {
+    const mapWork = work => ({
+      url: work?.DOI ? `https://doi.org/${work.DOI}` : work?.URL,
+      title: work?.title?.[0] || work?.DOI,
+      snippet: text(work?.abstract || '') || (work?.author || []).slice(0, 3).map(a => [a.given, a.family].filter(Boolean).join(' ') || a.name || '').filter(Boolean).join(', ') || (work?.DOI ? `DOI ${work.DOI}` : ''),
+      date: dateOf(work?.issued?.['date-parts']?.[0]?.[0] || work?.published?.['date-parts']?.[0]?.join('-')),
+      authors: (work?.author || []).map(a => [a.given, a.family].filter(Boolean).join(' ') || a.name),
+      venue: work?.['container-title']?.[0] || work?.['short-container-title']?.[0],
+      doi: work?.DOI,
+      citations: work?.['is-referenced-by-count'],
+      oaUrl: (work?.link || []).find(l => /pdf/i.test(String(l?.['content-type'] || '')))?.URL,
+    })
     const doi = doiIdentifier(q)
     if (doi !== null) {
       let d
@@ -664,10 +767,10 @@ async function run(engine, q, o, signal, timeRange, key = '') {
       catch (error) { if (error?.status === 404) return []; throw error }
       const work = d?.message
       if (typeof work?.DOI !== 'string' || work.DOI.toLowerCase() !== doi) throw Error('Crossref returned a different work than requested')
-      return [{ url:`https://doi.org/${work.DOI}`, title:text(work.title?.[0] || work.DOI, 180), snippet:`DOI ${work.DOI}`, date:dateOf(work.issued?.['date-parts']?.[0]?.[0]) }]
+      return [mapWork(work)]
     }
     const d = await request(`https://api.crossref.org/works?query=${e}&rows=10`, signal, { json:true })
-    return (d.message?.items||[]).map(x=>({url:x.URL,title:x.title?.[0],snippet:(x.author||[]).slice(0,3).map(a=>a.family).join(', '),date:dateOf(x.issued?.['date-parts']?.[0]?.[0] || x.published?.['date-parts']?.[0]?.join('-'))}))
+    return (d.message?.items || []).map(mapWork)
   }
   if (engine === 'arxiv') {
     const id = arxivIdentifier(q)
@@ -687,7 +790,15 @@ async function run(engine, q, o, signal, timeRange, key = '') {
       if (returned.length > 0 && !returned.some(value => withoutArxivVersion(value) === withoutArxivVersion(id))) throw Error(`arXiv returned ${returned[0]} instead of ${id}`)
       if (returned.length === 0) return []
     }
-    return [...h.matchAll(/<entry\b[^>]*>([\s\S]*?)<\/entry>/g)].map(([,entry])=>({url:entry.match(/<id>(.*?)<\/id>/)?.[1],title:text(entry.match(/<title>([\s\S]*?)<\/title>/)?.[1]),snippet:text(entry.match(/<summary>([\s\S]*?)<\/summary>/)?.[1]),date:entry.match(/<published>(.*?)<\/published>/)?.[1]}))
+    return [...h.matchAll(/<entry\b[^>]*>([\s\S]*?)<\/entry>/g)].map(([,entry])=>({
+      url: entry.match(/<id>(.*?)<\/id>/)?.[1],
+      title: text(entry.match(/<title>([\s\S]*?)<\/title>/)?.[1]),
+      snippet: text(entry.match(/<summary>([\s\S]*?)<\/summary>/)?.[1]),
+      date: entry.match(/<published>(.*?)<\/published>/)?.[1],
+      authors: [...entry.matchAll(/<author\b[^>]*>[\s\S]*?<name>([\s\S]*?)<\/name>[\s\S]*?<\/author>/g)].map(m => text(m[1])),
+      doi: entry.match(/<arxiv:doi[^>]*>([\s\S]*?)<\/arxiv:doi>/)?.[1],
+      oaUrl: entry.match(/<link\b[^>]*title="pdf"[^>]*href="([^"]+)"/i)?.[1] || entry.match(/<link\b[^>]*href="([^"]+)"[^>]*title="pdf"/i)?.[1],
+    }))
   }
   if (engine === 'anysearch') {
     const d=await postJson('https://api.anysearch.com/v1/search',{ query:q,max_results:Math.min(Number(o.maxResults)||8,10) },signal,key?{authorization:`Bearer ${key}`}:{})
@@ -971,7 +1082,7 @@ async function fetchPublicPage(url,o,signal) {
     for(let i=0;i<4;i++) {
       if(blocked(u.href,o))throw Error('Domain blocked')
       await assertPublicHost(u)
-      const r=await fetch(u.href,{signal:ctrl.signal,redirect:'manual',headers:{'User-Agent':'Mozilla/5.0 (compatible; MagpieFreeSearch/0.10.2; +https://github.com/stanlylove/magpie-free-search)'}})
+      const r=await fetch(u.href,{signal:ctrl.signal,redirect:'manual',headers:{'User-Agent':'Mozilla/5.0 (compatible; MagpieFreeSearch/0.10.3; +https://github.com/stanlylove/magpie-free-search)'}})
       if(r.status>=300&&r.status<400) { const location=r.headers.get('location');if(!location)throw Error('Redirect without Location');u=safeUrl(new URL(location,u).href);continue }
       if(!r.ok)throw Object.assign(Error(`HTTP ${r.status}${retryAfterHint(r)}`),{status:r.status,retryAfter:r.headers.get('retry-after')||''})
       if(Number(r.headers.get('content-length')||0)>1000000)throw Error('Page too large')

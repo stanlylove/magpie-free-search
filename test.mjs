@@ -20,7 +20,7 @@ test('Magpie 只声明 settings 面板，不注册独立插件页面', () => {
   assert.match(p.magpie.summary.zh, /21/)
   assert.ok(Buffer.byteLength(p.magpie.summary.zh, 'utf8') <= 300)
   assert.ok(p.magpie.summary.en)
-assert.equal(p.version, '0.10.2')
+assert.equal(p.version, '0.10.3')
   assert.equal(p.magpie.panels[0].slot, 'settings')
   assert.equal(p.magpie.panels[0].file, 'page/index.html')
   assert.equal(p.magpie.page, undefined)
@@ -852,6 +852,44 @@ test('arXiv 对完整标识符使用 id_list，并校验返回论文', async () 
   })
   await withFetch(async()=>new Response('<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom"></feed>',{status:200,headers:{'content-type':'application/atom+xml'}}),async()=>{
     await assert.rejects(hooks.search.arxiv.execute({query:'2401.12345',count:1,key:''},context()),/No results/)
+  })
+})
+
+test('Crossref/arXiv 返回学术元数据（作者、期刊、DOI、引用数、开放获取链接）', async () => {
+  const crossref=await FreeSearchPlugin({}, {enabled:['crossref','arxiv'],extraTools:true})
+  await withFetch(async()=>json({message:{items:[{
+    DOI:'10.1000/abc',
+    title:['Scholar work'],
+    URL:'https://doi.org/10.1000/abc',
+    author:[{given:'Ada',family:'Lovelace'},{given:'Alan',family:'Turing'}],
+    'container-title':['Journal of Tests'],
+    'is-referenced-by-count':42,
+    issued:{'date-parts':[[2024]]},
+    link:[{URL:'https://example.com/paper.pdf','content-type':'application/pdf'}],
+    abstract:'<jats:p>An abstract.</jats:p>',
+  }]}}),async()=>{
+    const pages=await crossref.search.crossref.execute({query:'scholar work',count:1,key:''},context())
+    assert.equal(pages[0].text,'An abstract. [Ada Lovelace, Alan Turing · Journal of Tests · cited 42 · doi:10.1000/abc · OA: https://example.com/paper.pdf]')
+  })
+  await withFetch(async()=>json({message:{items:[{
+    DOI:'10.1000/abc', title:['Scholar work'], URL:'https://doi.org/10.1000/abc',
+    author:[{given:'Ada',family:'Lovelace'}], 'container-title':['Journal of Tests'],
+    'is-referenced-by-count':7, issued:{'date-parts':[[2024]]},
+  }]}}),async()=>{
+    const r=JSON.parse(await crossref.tool.domain_search.execute({query:'scholar structured',source:'crossref'},context()))
+    const hit=r.results[0]
+    assert.deepEqual(hit.authors,['Ada Lovelace'])
+    assert.equal(hit.venue,'Journal of Tests')
+    assert.equal(hit.doi,'10.1000/abc')
+    assert.equal(hit.citations,7)
+  })
+  const atom='<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom"><entry><id>http://arxiv.org/abs/2401.12345</id><title>Paper</title><summary>abs</summary><published>2024-01-02T00:00:00Z</published><author><name>Ada Lovelace</name></author><author><name>Alan Turing</name></author><arxiv:doi>10.1000/xyz</arxiv:doi><link title="pdf" href="https://arxiv.org/pdf/2401.12345"/></entry></feed>'
+  await withFetch(async()=>new Response(atom,{status:200,headers:{'content-type':'application/atom+xml'}}),async()=>{
+    const r=JSON.parse(await crossref.tool.domain_search.execute({query:'2401.12345',source:'arxiv'},context()))
+    const hit=r.results[0]
+    assert.deepEqual(hit.authors,['Ada Lovelace','Alan Turing'])
+    assert.equal(hit.doi,'10.1000/xyz')
+    assert.equal(hit.oaUrl,'https://arxiv.org/pdf/2401.12345')
   })
 })
 
