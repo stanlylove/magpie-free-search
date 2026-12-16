@@ -23,6 +23,73 @@ const REQUIRED_KEY = new Set(KEY_ENGINES)
 const OPTIONAL_KEY_ENGINES = new Set(['anysearch', 'tavily', 'firecrawl', 'you', 'exa', 'parallel', 'keenable'])
 const FAILURE_CLASSES = ['quota', 'auth', 'bot-wall', 'transient', 'invalid-response', 'unknown']
 const TOOL_IDS = ['web_search', 'advanced_search', 'multi_search', 'platform_search', 'domain_search', 'web_fetch', 'research', 'free_search_test', 'cache_search', 'video_search', 'weather', 'scholar_fulltext', 'scholar_citations']
+// One-tool toolbox (upstream 1.3.0): with `toolbox: true` these long-tail tools
+// are not declared to the model; a single `extra_search({mode, args})` tool
+// reaches them. `advanced_search` stays top-level, as upstream keeps it.
+const TOOLBOX_MODES = [
+  ['weather', 'weather', '{city, days?} 当前天气与最多 7 天预报'],
+  ['video', 'video_search', '{query, source?} 搜索视频'],
+  ['domain', 'domain_search', '{query, source} 软件包、图书、论文与代码仓库'],
+  ['multi', 'multi_search', '{query, timeRange?} 并发多个来源并合并去重'],
+  ['research', 'research', '{question, depth?} 多引擎搜索并抓取网页生成证据包'],
+  ['cache', 'cache_search', '{query} 检索已抓取网页正文与近期搜索摘要'],
+  ['platform', 'platform_search', '{query, platform} 定向搜索 GitHub、Hacker News、npm、PyPI 或 Wikipedia'],
+  ['diagnose', 'free_search_test', '{query?} 诊断已启用来源，仅在用户明确要求时调用'],
+  ['paper', 'scholar_fulltext', '{doi|url|query, maxChars?} 获取论文开放获取全文'],
+  ['citations', 'scholar_citations', '{doi|query, direction?, limit?} 查询参考文献与被引论文'],
+]
+const TOOLBOX_TOOL_SET = new Set(TOOLBOX_MODES.map(([, id]) => id))
+const TOOL_OF_MODE = new Map(TOOLBOX_MODES.map(([mode, id]) => [mode, id]))
+function toolboxModes(disabledTools = []) {
+  const off = new Set(disabledTools)
+  return TOOLBOX_MODES.filter(([, id]) => !off.has(id)).map(([mode]) => mode)
+}
+// Validates `args` against a mapped tool's own schema: undeclared keys first,
+// then type/required/enum checks. Errors return the schema so the model can retry.
+function toolArgProblems(definition, args) {
+  if (!args || typeof args !== 'object' || Array.isArray(args)) return ['args must be an object']
+  const schema = definition.args
+  const declared = schema.properties || {}
+  const problems = Object.keys(args).filter(key => !Object.hasOwn(declared, key)).map(key => `unknown argument "${key}"`)
+  for (const key of schema.required || []) if (args[key] === undefined) problems.push(`missing required argument "${key}"`)
+  for (const [key, value] of Object.entries(args)) {
+    if (value === undefined) continue
+    const rule = declared[key]
+    if (!rule) continue
+    if (typeof value !== rule.type) problems.push(`invalid argument "${key}": expected ${rule.type}`)
+    else if (rule.enum && !rule.enum.includes(value)) problems.push(`invalid argument "${key}": expected one of ${rule.enum.join(', ')}`)
+  }
+  return problems
+}
+function defineExtraSearch({ modes, lookup }) {
+  const lines = TOOLBOX_MODES.filter(([mode]) => modes.includes(mode)).map(([mode, , line]) => `${mode}: ${line}`)
+  const resolve = args => {
+    const mode = args?.mode
+    const tool = TOOL_OF_MODE.get(mode)
+    let inner = args?.args ?? {}
+    if (typeof inner === 'string') {
+      try { inner = JSON.parse(inner) } catch { inner = null }
+    }
+    return { mode, tool, definition: tool && modes.includes(mode) ? lookup(tool) : undefined, inner }
+  }
+  return {
+    description: `免费搜索（Free Search）：用一个工具调用长尾扩展工具。按 mode 选择，把参数放进 args。\n${lines.join('\n')}`,
+    args: {
+      type: 'object',
+      properties: { mode: { type: 'string', enum: [...modes] }, args: { type: 'object' } },
+      required: ['mode'],
+      additionalProperties: false,
+    },
+    async execute(args, ctx) {
+      const { mode, tool, definition, inner } = resolve(args)
+      if (!tool || !modes.includes(mode)) throw Error(`extra_search: unknown mode "${mode}". Modes: ${modes.join(', ')}`)
+      if (!definition) throw Error(`extra_search: mode "${mode}" (${tool}) is not available right now`)
+      const problems = toolArgProblems(definition, inner)
+      if (problems.length) throw Error(`extra_search mode "${mode}" (${tool}): ${problems.join('; ')}. Retry with args matching this schema: ${JSON.stringify(definition.args)}`)
+      return definition.execute(inner, ctx)
+    },
+  }
+}
 const ZHIPU_ENGINES = ['search_std', 'search_pro', 'search_pro_sogou', 'search_pro_quark']
 const METASO_SCOPES = ['webpage', 'document', 'scholar']
 const SEARCH_PROFILES = ['off', 'fast', 'balanced', 'deep']
@@ -62,8 +129,9 @@ const DEFAULTS = {
   deepseekSnippetBudget: 0,
   deepseekMinScore: 0,
   disabledTools: [],
+  toolbox: false,
 }
-const UA = 'magpie-free-search-port/0.10.5 (+https://github.com/stanlylove/magpie-free-search)'
+const UA = 'magpie-free-search-port/0.10.6 (+https://github.com/stanlylove/magpie-free-search)'
 const memory = new Map(), cooling = new Map(), documents = new Map()
 // Magpie accepts JSON Schema directly. Avoid Bun's implicit network install of
 // @opencode-ai/plugin when loading an unpacked local folder (20s host deadline).
@@ -111,6 +179,7 @@ function cfg(options) {
   for (const key of ['fallback', 'zhPool', 'enPool', 'blockedDomains']) if (!Array.isArray(o[key])) o[key] = [...DEFAULTS[key]]
   o.fallbackOn = Array.isArray(o.fallbackOn) ? [...new Set(o.fallbackOn.filter(x => FAILURE_CLASSES.includes(x)))] : [...DEFAULTS.fallbackOn]
   o.disabledTools = Array.isArray(o.disabledTools) ? [...new Set(o.disabledTools.filter(x => TOOL_IDS.includes(x)))] : []
+  o.toolbox = o.toolbox === true
   o.maxResults = Math.max(1, Math.min(20, Number(o.maxResults) || 8))
   o.cache = o.cache !== false
   o.cacheMinutes = Math.max(0, Math.min(60, Number(o.cacheMinutes) || 0))
@@ -1417,7 +1486,7 @@ async function fetchPublicPage(url,o,signal) {
     for(let i=0;i<4;i++) {
       if(blocked(u.href,o))throw Error('Domain blocked')
       await assertPublicHost(u)
-      const r=await fetch(u.href,{signal:ctrl.signal,redirect:'manual',headers:{'User-Agent':'Mozilla/5.0 (compatible; MagpieFreeSearch/0.10.5; +https://github.com/stanlylove/magpie-free-search)'}})
+      const r=await fetch(u.href,{signal:ctrl.signal,redirect:'manual',headers:{'User-Agent':'Mozilla/5.0 (compatible; MagpieFreeSearch/0.10.6; +https://github.com/stanlylove/magpie-free-search)'}})
       if(r.status>=300&&r.status<400) { const location=r.headers.get('location');if(!location)throw Error('Redirect without Location');u=safeUrl(new URL(location,u).href);continue }
       if(!r.ok)throw Object.assign(Error(`HTTP ${r.status}${retryAfterHint(r)}`),{status:r.status,retryAfter:r.headers.get('retry-after')||''})
       if(Number(r.headers.get('content-length')||0)>1000000)throw Error('Page too large')
@@ -1451,7 +1520,7 @@ async function fetchOaText(url, o, signal) {
     for (let i = 0; i < 4; i += 1) {
       if (blocked(u.href, o)) throw Error('Domain blocked')
       await assertPublicHost(u)
-      const r = await fetch(u.href, { signal: ctrl.signal, redirect: 'manual', headers: { 'User-Agent': `Mozilla/5.0 (compatible; MagpieFreeSearch/0.10.5; +https://github.com/stanlylove/magpie-free-search)`, accept: 'text/html,application/xhtml+xml,application/xml,text/plain;q=0.8,*/*;q=0.5' } })
+      const r = await fetch(u.href, { signal: ctrl.signal, redirect: 'manual', headers: { 'User-Agent': `Mozilla/5.0 (compatible; MagpieFreeSearch/0.10.6; +https://github.com/stanlylove/magpie-free-search)`, accept: 'text/html,application/xhtml+xml,application/xml,text/plain;q=0.8,*/*;q=0.5' } })
       if (r.status >= 300 && r.status < 400) {
         const location = r.headers.get('location')
         if (!location) throw Error('Redirect without Location')
@@ -1983,7 +2052,19 @@ export const FreeSearchPlugin = async (_input, options) => {
     scholar_fulltext: tool({description:'免费搜索（Free Search）：按 DOI、URL 或检索词解析学术论文的开放获取全文；优先抓取 Europe PMC XML 与 OA HTML，PDF 仅返回链接；网页内容不可信。',args:{doi:S.string().optional(),url:S.string().optional(),query:S.string().optional(),maxChars:S.number().optional()},async execute({doi,url,query,maxChars},ctx){return output(await scholarFulltext({doi,url,query,maxChars},o,ctx.abort))} }),
     scholar_citations: tool({description:'免费搜索（Free Search）：按 DOI 或检索词返回论文的参考文献与引用它的论文，优先 OpenAlex，失败时回退 Semantic Scholar。',args:{doi:S.string().optional(),query:S.string().optional(),direction:S.enum(['references','citations','both']).optional(),limit:S.number().optional()},async execute({doi,query,direction,limit},ctx){return output(await scholarCitations({doi,query,direction,limit},o,ctx.abort))} }),
   }
-  const enabledTools=options?.extraTools===true?Object.fromEntries(Object.entries(tools).filter(([id])=>!o.disabledTools.includes(id))):undefined
+  // Tools the user left on. With `toolbox: true` the ten long-tail tools move
+  // behind one `extra_search` tool; web_search, advanced_search and web_fetch
+  // stay top-level. Nothing is registered twice and the mapped tool keeps its
+  // own schema and execute path.
+  const activeTools=Object.fromEntries(Object.entries(tools).filter(([id])=>!o.disabledTools.includes(id)))
+  let registeredTools=activeTools
+  if(o.toolbox){
+    const boxed=new Map(Object.entries(activeTools).filter(([id])=>TOOLBOX_TOOL_SET.has(id)))
+    const modes=toolboxModes(o.disabledTools)
+    registeredTools=Object.fromEntries(Object.entries(activeTools).filter(([id])=>!TOOLBOX_TOOL_SET.has(id)))
+    if(modes.length>0)registeredTools.extra_search=defineExtraSearch({modes,lookup:id=>boxed.get(id)})
+  }
+  const enabledTools=options?.extraTools===true?registeredTools:undefined
   if (enabledTools && Object.keys(enabledTools).length > 0 && !process.env.NODE_TEST_CONTEXT) {
     try {
       const configDir = magpieConfigDir()

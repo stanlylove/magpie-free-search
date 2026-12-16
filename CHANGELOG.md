@@ -2,6 +2,25 @@
 
 本项目的插件版本、Git 标签和 GitHub Release 使用同一个版本号。每条记录同时标注本次同步的上游 `DDDMUC/dsh-free-search` 版本与提交，便于核对移植范围。
 
+## 0.10.6 — 2026-12-16
+
+上游基线：`DDDMUC/dsh-free-search` `1.3.1`（提交 `7a441a7`）
+
+### 新增
+
+- 工具箱模式（`toolbox`，上游 #220）：开启后 10 个长尾扩展工具收进一个 `extra_search({mode, args})` 工具，减少模型工具列表；`web_search`、`advanced_search`、`web_fetch` 保持独立。参数按被映射工具 schema 校验，错误返回 schema 供重试；`disabledTools` 会移除对应 `mode`，全部关闭时不注册 `extra_search`。默认关闭。
+- 设置页新增“工具箱模式（extra_search）”开关。
+
+### 未移植（DSH 专用）
+
+- 密钥来源迁移为独立扩展包、外部引擎测试分发、DSH 0.3.0 host 兼容、MCP 密钥转发、Parallel 抓取回退与询问流、文档与界面重构均依赖 DSH 宿主或 MCP 架构，不适用于 Magpie。
+
+### 验证
+
+- `node --check index.mjs`、`node --check page/app.js`：通过。
+- `node --test test.mjs`：96 项全部通过，0 失败；新增工具箱路由、参数校验、禁用联动与设置页开关用例。
+- 全部测试使用 mock `fetch`，未调用真实付费供应商。
+
 ## 0.10.5 — 2026-12-15
 
 上游基线：`DDDMUC/dsh-free-search` `1.2.1`（提交 `b837b2a`）；本轮上游无新提交，修复来自 Magpie 实机测试。

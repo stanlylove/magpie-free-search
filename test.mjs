@@ -20,7 +20,7 @@ test('Magpie 只声明 settings 面板，不注册独立插件页面', () => {
   assert.match(p.magpie.summary.zh, /21/)
   assert.ok(Buffer.byteLength(p.magpie.summary.zh, 'utf8') <= 300)
   assert.ok(p.magpie.summary.en)
-  assert.equal(p.version, '0.10.5')
+  assert.equal(p.version, '0.10.6')
   assert.equal(p.magpie.panels[0].slot, 'settings')
   assert.equal(p.magpie.panels[0].file, 'page/index.html')
   assert.equal(p.magpie.page, undefined)
@@ -836,6 +836,45 @@ test('扩展工具可单独关闭，未勾选的工具不会注册', async () =>
   assert.equal(tool.video_search,undefined)
   assert.ok(tool.web_search)
   assert.equal(Object.keys(tool).length,11)
+})
+
+test('工具箱模式用 extra_search 收敛 10 个长尾工具并校验参数', async () => {
+  const { tool } = await FreeSearchPlugin({}, { enabled:['npm'], mode:'npm', extraTools:true, toolbox:true })
+  assert.deepEqual(Object.keys(tool).sort(), ['advanced_search','extra_search','web_fetch','web_search'])
+  for (const id of ['weather','video_search','domain_search','multi_search','research','cache_search','platform_search','free_search_test','scholar_fulltext','scholar_citations'])
+    assert.equal(tool[id], undefined, id)
+  assert.deepEqual(tool.extra_search.args.properties.mode.enum, ['weather','video','domain','multi','research','cache','platform','diagnose','paper','citations'])
+  assert.match(tool.extra_search.description, /^免费搜索（Free Search）：/)
+  assert.match(tool.extra_search.description, /weather: /)
+  await assert.rejects(tool.extra_search.execute({ mode:'weather', args:{} }, context()), /missing required argument "city".*Retry with args matching this schema/s)
+  await assert.rejects(tool.extra_search.execute({ mode:'weather', args:{city:'Hong Kong', bogus:1} }, context()), /unknown argument "bogus"/)
+  await assert.rejects(tool.extra_search.execute({ mode:'nope', args:{} }, context()), /unknown mode "nope"/)
+  const out = JSON.parse(await tool.extra_search.execute({ mode:'cache', args:{ query:'nothing-cached' } }, context()))
+  assert.deepEqual(out.documents, [])
+  const asString = JSON.parse(await tool.extra_search.execute({ mode:'cache', args:'{"query":"string-args"}' }, context()))
+  assert.deepEqual(asString.documents, [])
+})
+
+test('工具箱模式遵守 disabledTools，全部关闭时不注册 extra_search', async () => {
+  const partial = await FreeSearchPlugin({}, { enabled:['npm'], mode:'npm', extraTools:true, toolbox:true, disabledTools:['weather','video_search'] })
+  assert.equal(partial.tool.weather, undefined)
+  assert.equal(partial.tool.video_search, undefined)
+  assert.ok(!partial.tool.extra_search.args.properties.mode.enum.includes('weather'))
+  assert.ok(!partial.tool.extra_search.args.properties.mode.enum.includes('video'))
+  assert.ok(partial.tool.extra_search.args.properties.mode.enum.includes('research'))
+  const boxed = ['weather','video_search','domain_search','multi_search','research','cache_search','platform_search','free_search_test','scholar_fulltext','scholar_citations']
+  const allOff = await FreeSearchPlugin({}, { enabled:['npm'], mode:'npm', extraTools:true, toolbox:true, disabledTools:boxed })
+  assert.equal(allOff.tool.extra_search, undefined)
+  assert.deepEqual(Object.keys(allOff.tool).sort(), ['advanced_search','web_fetch','web_search'])
+})
+
+test('设置页提供工具箱开关并写入插件选项', () => {
+  const html = readFileSync(new URL('./page/index.html', import.meta.url), 'utf8')
+  const js = readFileSync(new URL('./page/app.js', import.meta.url), 'utf8')
+  assert.match(html, /id="toolbox"/)
+  assert.match(js, /toolbox:false/)
+  assert.match(js, /toolbox: \$\('toolbox'\)\.checked/)
+  assert.match(js, /next\.toolbox = \$\('toolbox'\)\.checked/)
 })
 
 test('Crossref 对完整 DOI 做精确查询，并拒绝返回其他作品', async () => {

@@ -59,6 +59,7 @@
     deepseekMinScore:0,
     disabledTools:[],
     extraTools:false,
+    toolbox:false,
   }
   const $ = id => document.getElementById(id)
   const split = s => s.split(',').map(x=>x.trim()).filter(Boolean)
@@ -129,6 +130,7 @@
     deepseekSnippetMax: $('deepseekSnippetMax').value,
     deepseekSnippetBudget: $('deepseekSnippetBudget').value,
     extraTools: $('extraTools').checked,
+    toolbox: $('toolbox').checked,
     disabledTools: [...$('tools').querySelectorAll('input:not(:checked)')].map(x => x.value),
   })
   const refreshDirty = () => {
@@ -188,6 +190,7 @@
       $('extract').checked = value.extract === 'simple'
       $('keylessFirst').checked = value.keylessFirst !== false
       $('extraTools').checked = value.extraTools === true
+      $('toolbox').checked = value.toolbox === true
       $('engines').querySelectorAll('input').forEach(el => el.checked = (value.enabled || []).includes(el.value))
       $('fallbackOn').querySelectorAll('input').forEach(el => el.checked = (value.fallbackOn || defaults.fallbackOn).includes(el.value))
       const disabled = new Set(value.disabledTools || [])
@@ -223,6 +226,7 @@
         next.extract = $('extract').checked ? 'simple' : 'off'
         next.keylessFirst = $('keylessFirst').checked
         next.extraTools = $('extraTools').checked
+        next.toolbox = $('toolbox').checked
         next.enabled = [...$('engines').querySelectorAll('input:checked')].map(x=>x.value)
         next.fallbackOn = [...$('fallbackOn').querySelectorAll('input:checked')].map(x=>x.value)
         next.disabledTools = [...$('tools').querySelectorAll('input:not(:checked)')].map(x=>x.value)
