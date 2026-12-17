@@ -131,7 +131,7 @@ const DEFAULTS = {
   disabledTools: [],
   toolbox: false,
 }
-const UA = 'magpie-free-search-port/0.10.6 (+https://github.com/stanlylove/magpie-free-search)'
+const UA = 'magpie-free-search-port/0.10.7 (+https://github.com/stanlylove/magpie-free-search)'
 const memory = new Map(), cooling = new Map(), documents = new Map()
 // Magpie accepts JSON Schema directly. Avoid Bun's implicit network install of
 // @opencode-ai/plugin when loading an unpacked local folder (20s host deadline).
@@ -203,10 +203,13 @@ function cfg(options) {
   o.deepseekSnippetBudget = Math.max(0, Math.min(100000, Math.floor(Number.isFinite(Number(o.deepseekSnippetBudget)) ? Number(o.deepseekSnippetBudget) : 0)))
   return o
 }
-function classifyFailure(error) {
+export function classifyFailure(error) {
   const message = error instanceof Error ? error.message : String(error)
   const m = message.toLowerCase()
-  if (/no_more_credits|quota\/billing|quota exceeded|out of quota|free quota exhausted|daily free quota|insufficient (credits|balance|quota)|\b402\b|payment required/.test(m)) return 'quota'
+  // Tavily reports a spent plan as HTTP 432 ("This request exceeds your plan's
+  // set usage limit"), not 429/quota. Without 432 it lands in "unknown" and the
+  // fallback policy never treats it as a quota failure (upstream 1.3.2).
+  if (/no_more_credits|quota\/billing|quota exceeded|out of quota|free quota exhausted|daily free quota|quota[^.\n]{0,64}exceed|insufficient (credits|balance|quota)|\bbudget\b|\b402\b|payment required|\b432\b|exceeds? (?:your |the )?plan(?:'s)?(?:\s+set)?\s+usage limit|plan usage limit|usage limit (?:exceeded|reached)/.test(m)) return 'quota'
   if (/api key is invalid|invalid api key|key is invalid|unauthorized|\b401\b|\b403\b|not configured|requires .*api key/.test(m)) return 'auth'
   if (/anti-bot|captcha|unusual traffic|robot check|bot wall|bot-wall/.test(m)) return 'bot-wall'
   if (/\b429\b|rate limit|too many requests|overloaded|slow down|http 5\d\d|timeout|timed out|aborted|abort|fetch failed|econn|network|socket/.test(m)) return 'transient'
@@ -1486,7 +1489,7 @@ async function fetchPublicPage(url,o,signal) {
     for(let i=0;i<4;i++) {
       if(blocked(u.href,o))throw Error('Domain blocked')
       await assertPublicHost(u)
-      const r=await fetch(u.href,{signal:ctrl.signal,redirect:'manual',headers:{'User-Agent':'Mozilla/5.0 (compatible; MagpieFreeSearch/0.10.6; +https://github.com/stanlylove/magpie-free-search)'}})
+      const r=await fetch(u.href,{signal:ctrl.signal,redirect:'manual',headers:{'User-Agent':'Mozilla/5.0 (compatible; MagpieFreeSearch/0.10.7; +https://github.com/stanlylove/magpie-free-search)'}})
       if(r.status>=300&&r.status<400) { const location=r.headers.get('location');if(!location)throw Error('Redirect without Location');u=safeUrl(new URL(location,u).href);continue }
       if(!r.ok)throw Object.assign(Error(`HTTP ${r.status}${retryAfterHint(r)}`),{status:r.status,retryAfter:r.headers.get('retry-after')||''})
       if(Number(r.headers.get('content-length')||0)>1000000)throw Error('Page too large')
@@ -1520,7 +1523,7 @@ async function fetchOaText(url, o, signal) {
     for (let i = 0; i < 4; i += 1) {
       if (blocked(u.href, o)) throw Error('Domain blocked')
       await assertPublicHost(u)
-      const r = await fetch(u.href, { signal: ctrl.signal, redirect: 'manual', headers: { 'User-Agent': `Mozilla/5.0 (compatible; MagpieFreeSearch/0.10.6; +https://github.com/stanlylove/magpie-free-search)`, accept: 'text/html,application/xhtml+xml,application/xml,text/plain;q=0.8,*/*;q=0.5' } })
+      const r = await fetch(u.href, { signal: ctrl.signal, redirect: 'manual', headers: { 'User-Agent': `Mozilla/5.0 (compatible; MagpieFreeSearch/0.10.7; +https://github.com/stanlylove/magpie-free-search)`, accept: 'text/html,application/xhtml+xml,application/xml,text/plain;q=0.8,*/*;q=0.5' } })
       if (r.status >= 300 && r.status < 400) {
         const location = r.headers.get('location')
         if (!location) throw Error('Redirect without Location')

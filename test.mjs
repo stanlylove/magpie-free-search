@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
-import { ensurePluginMcp, FreeSearchPlugin, pluginStillEnabled, removePluginMcp } from './index.mjs'
+import { classifyFailure, ensurePluginMcp, FreeSearchPlugin, pluginStillEnabled, removePluginMcp } from './index.mjs'
 
 const context = () => ({ abort: new AbortController().signal })
 const json = value => new Response(JSON.stringify(value), { status: 200, headers: { 'content-type': 'application/json' } })
@@ -20,7 +20,7 @@ test('Magpie 只声明 settings 面板，不注册独立插件页面', () => {
   assert.match(p.magpie.summary.zh, /21/)
   assert.ok(Buffer.byteLength(p.magpie.summary.zh, 'utf8') <= 300)
   assert.ok(p.magpie.summary.en)
-  assert.equal(p.version, '0.10.6')
+  assert.equal(p.version, '0.10.7')
   assert.equal(p.magpie.panels[0].slot, 'settings')
   assert.equal(p.magpie.panels[0].file, 'page/index.html')
   assert.equal(p.magpie.page, undefined)
@@ -53,6 +53,13 @@ test('设置页来源筛选只改变显示，滚轮到边界后联动外层', ()
   assert.match(css, /\[hidden\]\s*\{\s*display:\s*none !important/)
   assert.match(css, /\.content\.scrollable/)
   assert.match(css, /overscroll-behavior:\s*auto/)
+})
+
+test('Tavily HTTP 432 归类为额度耗尽，而不是未知失败', () => {
+  assert.equal(classifyFailure(new Error('HTTP 432')), 'quota')
+  assert.equal(classifyFailure(new Error("This request exceeds your plan's set usage limit")), 'quota')
+  assert.equal(classifyFailure(new Error('HTTP 432: plan usage limit reached')), 'quota')
+  assert.equal(classifyFailure(new Error('HTTP 429 rate limit')), 'transient')
 })
 
 test('工具注册、定向搜索与缓存命中', async () => {

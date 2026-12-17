@@ -2,6 +2,24 @@
 
 本项目的插件版本、Git 标签和 GitHub Release 使用同一个版本号。每条记录同时标注本次同步的上游 `DDDMUC/dsh-free-search` 版本与提交，便于核对移植范围。
 
+## 0.10.7 — 2026-12-17
+
+上游基线：`DDDMUC/dsh-free-search` `1.3.3`（提交 `1a49fec`）
+
+### 修复
+
+- Tavily 的 HTTP 432（“This request exceeds your plan's set usage limit”）现在归类为 `quota`，不再落入 `unknown`；`fallbackOn` 含 `quota` 时会按额度耗尽处理并继续回退。补充 `plan usage limit`、`usage limit exceeded` 等文本匹配。
+
+### 未移植（DSH 专用或对本插件无影响）
+
+- OpenAI / Gemini / Claude 模型内置搜索迁移为独立扩展包、升级时自动安装扩展、DSH host 的 fetch provider 接管、多密钥轮换均依赖 DSH 架构或每供应商多密钥；Magpie 每个搜索 API 只有一个密钥。
+- 微信 `#js_content` 隐藏样式清理：本插件抓取后直接抽取纯文本，不执行 CSS 可见性判断，正文不会因 `visibility/opacity` 丢失。
+
+### 验证
+
+- `node --check index.mjs`、`node --check page/app.js`：通过。
+- `node --test test.mjs`：97 项全部通过，0 失败；新增 432 配额分类用例。
+
 ## 0.10.6 — 2026-12-16
 
 上游基线：`DDDMUC/dsh-free-search` `1.3.1`（提交 `7a441a7`）
