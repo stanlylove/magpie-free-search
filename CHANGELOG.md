@@ -2,6 +2,26 @@
 
 本项目的插件版本、Git 标签和 GitHub Release 使用同一个版本号。每条记录同时标注本次同步的上游 `DDDMUC/dsh-free-search` 版本与提交，便于核对移植范围。
 
+## 0.10.8 — 2026-12-17
+
+上游基线：`DDDMUC/dsh-free-search` `1.3.4`（提交 `bdff48f`）
+
+### 同步结论
+
+- 上游 `1.3.3..1.3.4` 共 4 个提交（`4bf2296`、`45bbe95`、`9bc4974`、`bdff48f`），改动集中在 DSH 设置页界面层：`lib/client.js` 固定底栏与星标卡贴合卡片底边、修复 JSX 片段嵌套，新增 DSH 断言脚本 `tools/assert-footer-star.mjs`，以及 README/`docs/tests.md` 的测试计数与 `package.json` 版本号。
+- 搜索、抓取、失败分类、安全与缓存逻辑无改动，因此本版本不修改插件运行时代码；仅同步版本号、README 上游基线与本更新日志，并重跑全量回归确认既有功能未受影响。
+
+### 未移植（DSH 专用）
+
+- `lib/client.js` 的底栏/星标卡样式与 JSX 嵌套修复属于 DSH 设置页私有 UI；Magpie 设置页是本仓库自有的 HTML/CSS 页面，结构不同，不适用。
+- `tools/assert-footer-star.mjs` 是上游 DSH 自有断言脚本。
+
+### 验证
+
+- `node --check index.mjs`、`node --check page/app.js`：通过。
+- `node --test test.mjs`：97 项全部通过，0 失败。
+- `git diff --check`：无空白错误。
+
 ## 0.10.7 — 2026-12-17
 
 上游基线：`DDDMUC/dsh-free-search` `1.3.3`（提交 `1a49fec`）
