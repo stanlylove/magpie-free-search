@@ -2,6 +2,25 @@
 
 本项目的插件版本、Git 标签和 GitHub Release 使用同一个版本号。每条记录同时标注本次同步的上游 `DDDMUC/dsh-free-search` 版本与提交，便于核对移植范围。
 
+## 0.10.9 — 2026-12-17
+
+上游基线：`DDDMUC/dsh-free-search` `1.3.4`（提交 `bdff48f`）
+
+### 性能优化
+
+- 正文抽取（`extract: simple`）重写热路径：`extractAttrs()` 只为 `class`/`id` 建键，节点用 `parent` 指针替代每层复制的祖先数组，噪声词前缀/后缀与 `article`/`main` 标签集合提升为模块常量并缓存 token 判定，`extractMeasure()` 对纯文本段落走免正则快路径，`extractParse()` 不再为整篇文档生成小写副本。827 KB 页面实测 `web_fetch` 单次 1393 ms → 42 ms（约 33 倍），抽取层热态中位数 18 ms。
+- `slimHtml()` 把 `script`/`style`/`noscript`/`template` 与超长 `data:` 属性的五次全串扫描合并为一次交替匹配。
+- `siteOf()` 的多标签公共后缀表从数组线性查找改为 `Set`，并用 `lastIndexOf` 切片替代 `split` 分配。
+- `one()` 的缓存键选项部分按 `o` 对象用 `WeakMap` 记忆，空密钥复用预计算的 SHA-256 身份，避免每次搜索重复哈希与序列化。
+- `search()` 用 `Set` 做成员判断与去重，单引擎链只调用一次 `classifyFailure()`；`classifyFailure()` 的六个正则提升为模块常量。
+
+### 验证
+
+- `node --check index.mjs`、`node --check page/app.js`：通过。
+- `node --test test.mjs`：97 项全部通过，0 失败。
+- 新旧实现差分校验：`text`、`slimHtml`、`siteOf` 在边界样例上逐字节等价；`extractMainHtml` 在 22 组样例上输出完全一致。
+- 基准全程使用 mock `fetch`，未调用任何真实供应商。
+
 ## 0.10.8 — 2026-12-17
 
 上游基线：`DDDMUC/dsh-free-search` `1.3.4`（提交 `bdff48f`）

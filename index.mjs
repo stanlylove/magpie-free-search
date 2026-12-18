@@ -131,7 +131,7 @@ const DEFAULTS = {
   disabledTools: [],
   toolbox: false,
 }
-const UA = 'magpie-free-search-port/0.10.8 (+https://github.com/stanlylove/magpie-free-search)'
+const UA = 'magpie-free-search-port/0.10.9 (+https://github.com/stanlylove/magpie-free-search)'
 const memory = new Map(), cooling = new Map(), documents = new Map()
 // Magpie accepts JSON Schema directly. Avoid Bun's implicit network install of
 // @opencode-ai/plugin when loading an unpacked local folder (20s host deadline).
@@ -162,6 +162,8 @@ const clip = (s, n) => {
   const code = s.charCodeAt(n - 1)
   return s.slice(0, code >= 0xD800 && code <= 0xDBFF && (s.charCodeAt(n) & 0xFC00) === 0xDC00 ? n + 1 : n)
 }
+// Pure string replaces beat a single alternation with a callback here: V8
+// keeps the common no-markup case on its fast path.
 const text = (v, limit = 300) => clip(String(v ?? '').replace(/<\/?untrusted-web-content[^>]*>/gi, '').replace(/<[^>]*>/g, ' ').replace(/&amp;/g,'&').replace(/&quot;/g,'"').replace(/&#39;/g,"'").replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '\uFFFD').replace(/\s+/g,' ').trim(), limit)
 const isZh = q => /[\u3400-\u9fff]/.test(q)
 const normalizeSearchProfile = value => {
@@ -203,17 +205,24 @@ function cfg(options) {
   o.deepseekSnippetBudget = Math.max(0, Math.min(100000, Math.floor(Number.isFinite(Number(o.deepseekSnippetBudget)) ? Number(o.deepseekSnippetBudget) : 0)))
   return o
 }
+// Hoisted so every failure classification reuses the compiled patterns
+// instead of allocating six RegExp objects per call.
+const FAILURE_QUOTA = /no_more_credits|quota\/billing|quota exceeded|out of quota|free quota exhausted|daily free quota|quota[^.\n]{0,64}exceed|insufficient (credits|balance|quota)|\bbudget\b|\b402\b|payment required|\b432\b|exceeds? (?:your |the )?plan(?:'s)?(?:\s+set)?\s+usage limit|plan usage limit|usage limit (?:exceeded|reached)/
+const FAILURE_AUTH = /api key is invalid|invalid api key|key is invalid|unauthorized|\b401\b|\b403\b|not configured|requires .*api key/
+const FAILURE_BOT = /anti-bot|captcha|unusual traffic|robot check|bot wall|bot-wall/
+const FAILURE_TRANSIENT = /\b429\b|rate limit|too many requests|overloaded|slow down|http 5\d\d|timeout|timed out|aborted|abort|fetch failed|econn|network|socket/
+const FAILURE_RESPONSE = /invalid json|unexpected|parse|empty response|no results|returned 0 results|schema|missing .*field|malformed/
 export function classifyFailure(error) {
   const message = error instanceof Error ? error.message : String(error)
   const m = message.toLowerCase()
   // Tavily reports a spent plan as HTTP 432 ("This request exceeds your plan's
   // set usage limit"), not 429/quota. Without 432 it lands in "unknown" and the
   // fallback policy never treats it as a quota failure (upstream 1.3.2).
-  if (/no_more_credits|quota\/billing|quota exceeded|out of quota|free quota exhausted|daily free quota|quota[^.\n]{0,64}exceed|insufficient (credits|balance|quota)|\bbudget\b|\b402\b|payment required|\b432\b|exceeds? (?:your |the )?plan(?:'s)?(?:\s+set)?\s+usage limit|plan usage limit|usage limit (?:exceeded|reached)/.test(m)) return 'quota'
-  if (/api key is invalid|invalid api key|key is invalid|unauthorized|\b401\b|\b403\b|not configured|requires .*api key/.test(m)) return 'auth'
-  if (/anti-bot|captcha|unusual traffic|robot check|bot wall|bot-wall/.test(m)) return 'bot-wall'
-  if (/\b429\b|rate limit|too many requests|overloaded|slow down|http 5\d\d|timeout|timed out|aborted|abort|fetch failed|econn|network|socket/.test(m)) return 'transient'
-  if (/invalid json|unexpected|parse|empty response|no results|returned 0 results|schema|missing .*field|malformed/.test(m)) return 'invalid-response'
+  if (FAILURE_QUOTA.test(m)) return 'quota'
+  if (FAILURE_AUTH.test(m)) return 'auth'
+  if (FAILURE_BOT.test(m)) return 'bot-wall'
+  if (FAILURE_TRANSIENT.test(m)) return 'transient'
+  if (FAILURE_RESPONSE.test(m)) return 'invalid-response'
   return 'unknown'
 }
 function ipv4Tuple(value) {
@@ -445,14 +454,14 @@ function applySnippetLimits(items, maxChars, budgetChars) {
 }
 // Strip content the reader always discards (script/style/noscript/template/comments and
 // long base64 data: resources) so the 16000-character budget goes to the body text.
+// One alternation removes the four noise elements and the long base64 data:
+// attributes in a single scan instead of five full-string passes.
+const SLIM_BLOCK = /<script\b[^>]*>[\s\S]*?<\/script>|<style\b[^>]*>[\s\S]*?<\/style>|<noscript\b[^>]*>[\s\S]*?<\/noscript>|<template\b[^>]*>[\s\S]*?<\/template>|(src|href)\s*=\s*(["\'])data:[^"\']{512,}\2/gi
+const slimBlock = m => m[0] === '<' ? '' : `${m.slice(0, m.indexOf('=')).trimEnd()}=""`
 function slimHtml(html) {
   return String(html)
     .replace(/<!--[\s\S]*?-->/g, '')
-    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
-    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '')
-    .replace(/<noscript\b[^>]*>[\s\S]*?<\/noscript>/gi, '')
-    .replace(/<template\b[^>]*>[\s\S]*?<\/template>/gi, '')
-    .replace(/(src|href)\s*=\s*(["\'])data:[^"\']{512,}\2/gi, '$1=""')
+    .replace(SLIM_BLOCK, slimBlock)
 }
 // Optional main-content extraction (upstream #204). Runs after slimHtml() and is
 // meant to drop nav/sidebar/footer/comment blocks. A stack parser is used instead of
@@ -465,32 +474,61 @@ const EXTRACT_DROP_TAGS = new Set(['script','style','noscript','template','svg',
 const EXTRACT_CODE_INLINE_TAGS = new Set(['button','select','label','textarea','dialog'])
 const EXTRACT_VOID_TAGS = new Set(['area','base','br','col','embed','hr','img','input','link','meta','param','source','track','wbr'])
 const EXTRACT_RAW_TAGS = new Set(['script','style','noscript','textarea'])
+const EXTRACT_NOISE_SET = new Set(EXTRACT_NOISE)
+const EXTRACT_NOISE_PREFIX = []
+const EXTRACT_NOISE_SUFFIX = []
+for (const word of EXTRACT_NOISE) {
+  if (word.length < 4 && !EXTRACT_SHORT_PREFIX.has(word)) continue
+  EXTRACT_NOISE_PREFIX.push(`${word}-`)
+  EXTRACT_NOISE_SUFFIX.push(`-${word}`)
+}
+const EXTRACT_MAIN_TAGS = new Set(['article', 'main'])
+const noiseTokenCache = new Map()
 function extractNoiseToken(token) {
-  if (EXTRACT_NOISE.includes(token)) return true
-  for (const word of EXTRACT_NOISE) {
-    if (word.length < 4 && !EXTRACT_SHORT_PREFIX.has(word)) continue
-    if (token.startsWith(`${word}-`) || token.endsWith(`-${word}`)) return true
+  const hit = noiseTokenCache.get(token)
+  if (hit !== undefined) return hit
+  let noise = EXTRACT_NOISE_SET.has(token)
+  if (!noise) for (let i = 0; i < EXTRACT_NOISE_PREFIX.length; i += 1) {
+    if (token.startsWith(EXTRACT_NOISE_PREFIX[i]) || token.endsWith(EXTRACT_NOISE_SUFFIX[i])) { noise = true; break }
   }
-  return false
+  if (noiseTokenCache.size >= 4096) noiseTokenCache.clear()
+  noiseTokenCache.set(token, noise)
+  return noise
 }
 function extractNoiseAttrs(attrs) {
-  const classId = `${attrs.class ?? ''} ${attrs.id ?? ''}`.toLowerCase()
+  const cls = attrs.class, id = attrs.id
+  if (cls === undefined && id === undefined) return false
+  const classId = `${cls ?? ''} ${id ?? ''}`.toLowerCase()
   if (classId.trim() === '') return false
-  return classId.split(/[^a-z0-9-]+/).filter(Boolean).some(extractNoiseToken)
+  return classId.split(/[^a-z0-9-]+/).some(extractNoiseToken)
 }
+const EXTRACT_ATTR_SCAN = /([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*(?:=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g
 function extractAttrs(raw) {
+  // Only class/id reach the noise heuristic; keeping at most two keys per
+  // element instead of one per attribute shrinks the parse tree.
   const attrs = {}
-  const re = /([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*(?:=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g
+  EXTRACT_ATTR_SCAN.lastIndex = 0
   let m
-  while ((m = re.exec(raw))) attrs[m[1].toLowerCase()] = m[2] ?? m[3] ?? m[4] ?? true
+  while ((m = EXTRACT_ATTR_SCAN.exec(raw))) {
+    const name = m[1].toLowerCase()
+    if (name === 'class' || name === 'id') attrs[name] = m[2] ?? m[3] ?? m[4] ?? true
+  }
   return attrs
 }
+// Case-insensitive close-tag lookup without lower-casing the whole document.
+function closeTagIndex(html, tag, from) {
+  let at = html.indexOf('</', from)
+  while (at >= 0) {
+    if (html.slice(at + 2, at + 2 + tag.length).toLowerCase() === tag) return at
+    at = html.indexOf('</', at + 2)
+  }
+  return -1
+}
 function extractParse(html) {
-  const root = { tag: '#root', attrs: {}, rawOpen: '', children: [] }
+  const root = { tag: '#root', attrs: {}, rawOpen: '', children: [], parent: null }
   const stack = [root]
   const top = () => stack[stack.length - 1]
   const pushText = value => { if (value !== '') top().children.push({ text: value }) }
-  const lower = html.toLowerCase()
   let i = 0
   while (i < html.length) {
     const lt = html.indexOf('<', i)
@@ -511,12 +549,13 @@ function extractParse(html) {
     const nameMatch = inner.match(/^([a-zA-Z][-a-zA-Z0-9:_]*)/)
     if (!nameMatch) { pushText(raw); i = gt + 1; continue }
     const tag = nameMatch[1].toLowerCase()
-    const node = { tag, attrs: extractAttrs(inner.slice(nameMatch[0].length).replace(/\/\s*$/, '')), rawOpen: raw, children: [] }
-    top().children.push(node)
+    const parent = top()
+    const node = { tag, attrs: extractAttrs(inner.slice(nameMatch[0].length).replace(/\/\s*$/, '')), rawOpen: raw, children: [], parent }
+    parent.children.push(node)
     i = gt + 1
     if (EXTRACT_VOID_TAGS.has(tag) || selfClosing) continue
     if (EXTRACT_RAW_TAGS.has(tag)) {
-      const close = lower.indexOf(`</${tag}`, i)
+      const close = closeTagIndex(html, tag, i)
       const end = close < 0 ? html.length : close
       if (end > i) node.children.push({ text: html.slice(i, end) })
       i = end
@@ -536,6 +575,14 @@ function extractText(node) {
 function extractPlain(value) {
   return String(value).replace(/<[^>]*>/g, ' ').replace(/&[a-z#0-9]+;/gi, ' ').replace(/\s+/g, ' ').trim()
 }
+// Plain prose needs nothing but a trim; skipping the regex passes per text
+// node keeps measuring allocation-free for ordinary paragraphs. Double spaces
+// still collapse in extractPlain(), so those fall back to the slow path.
+function plainLength(value) {
+  const s = String(value)
+  if (s.indexOf('<') < 0 && s.indexOf('&') < 0 && !/[\t\n\r\f\v]| {2}/.test(s)) return s.trim().length
+  return extractPlain(s).length
+}
 // Caches the plain-text length of every subtree in one post-order pass. The
 // noise heuristic and the article/main ranking used to call extractText() for
 // each candidate, which is O(n·depth) on deeply nested pages.
@@ -549,13 +596,12 @@ function extractMeasure(root) {
   }
   for (let i = order.length - 1; i >= 0; i -= 1) {
     const node = order[i]
-    node.size = node.text !== undefined ? extractPlain(node.text).length : node.children.reduce((sum, child) => sum + (child.size || 0), 0)
+    node.size = node.text !== undefined ? plainLength(node.text) : node.children.reduce((sum, child) => sum + (child.size || 0), 0)
   }
   return root
 }
-function extractPrune(node, bodyText, inCode = false, parents = []) {
+function extractPrune(node, bodyText, inCode = false) {
   const kept = []
-  const chain = [...parents, node]
   for (const child of node.children) {
     if (child.text !== undefined) { kept.push(child); continue }
     if (EXTRACT_DROP_TAGS.has(child.tag)) {
@@ -565,15 +611,15 @@ function extractPrune(node, bodyText, inCode = false, parents = []) {
         const raw = extractText(child)
         if (raw !== '') kept.push({ text: raw })
       }
-      for (const parent of chain) parent.size -= child.size
+      for (let parent = node; parent; parent = parent.parent) parent.size -= child.size
       continue
     }
     // A noise-looking wrapper that holds most of the page is the page itself.
     if (extractNoiseAttrs(child.attrs) && child.size < bodyText * 0.5) {
-      for (const parent of chain) parent.size -= child.size
+      for (let parent = node; parent; parent = parent.parent) parent.size -= child.size
       continue
     }
-    extractPrune(child, bodyText, inCode || child.tag === 'pre' || child.tag === 'code', chain)
+    extractPrune(child, bodyText, inCode || child.tag === 'pre' || child.tag === 'code')
     kept.push(child)
   }
   node.children = kept
@@ -633,7 +679,7 @@ function extractMainHtml(html) {
     const bodySize = body.size
     if (bodySize < EXTRACT_MIN_CHARS) return null
     extractPrune(root, bodySize)
-    const best = extractLargest(body, new Set(['article', 'main']))
+    const best = extractLargest(body, EXTRACT_MAIN_TAGS)
     const chosen = best !== undefined && best.size >= EXTRACT_MIN_CHARS && best.size >= bodySize * 0.5 ? best.node : body
     const output = extractSerialize(chosen)
     return extractPlain(output).length >= EXTRACT_MIN_CHARS ? output : null
@@ -1489,7 +1535,7 @@ async function fetchPublicPage(url,o,signal) {
     for(let i=0;i<4;i++) {
       if(blocked(u.href,o))throw Error('Domain blocked')
       await assertPublicHost(u)
-    const r=await fetch(u.href,{signal:ctrl.signal,redirect:'manual',headers:{'User-Agent':'Mozilla/5.0 (compatible; MagpieFreeSearch/0.10.8; +https://github.com/stanlylove/magpie-free-search)'}})
+    const r=await fetch(u.href,{signal:ctrl.signal,redirect:'manual',headers:{'User-Agent':'Mozilla/5.0 (compatible; MagpieFreeSearch/0.10.9; +https://github.com/stanlylove/magpie-free-search)'}})
       if(r.status>=300&&r.status<400) { const location=r.headers.get('location');if(!location)throw Error('Redirect without Location');u=safeUrl(new URL(location,u).href);continue }
       if(!r.ok)throw Object.assign(Error(`HTTP ${r.status}${retryAfterHint(r)}`),{status:r.status,retryAfter:r.headers.get('retry-after')||''})
       if(Number(r.headers.get('content-length')||0)>1000000)throw Error('Page too large')
@@ -1523,7 +1569,7 @@ async function fetchOaText(url, o, signal) {
     for (let i = 0; i < 4; i += 1) {
       if (blocked(u.href, o)) throw Error('Domain blocked')
       await assertPublicHost(u)
-    const r = await fetch(u.href, { signal: ctrl.signal, redirect: 'manual', headers: { 'User-Agent': `Mozilla/5.0 (compatible; MagpieFreeSearch/0.10.8; +https://github.com/stanlylove/magpie-free-search)`, accept: 'text/html,application/xhtml+xml,application/xml,text/plain;q=0.8,*/*;q=0.5' } })
+    const r = await fetch(u.href, { signal: ctrl.signal, redirect: 'manual', headers: { 'User-Agent': `Mozilla/5.0 (compatible; MagpieFreeSearch/0.10.9; +https://github.com/stanlylove/magpie-free-search)`, accept: 'text/html,application/xhtml+xml,application/xml,text/plain;q=0.8,*/*;q=0.5' } })
       if (r.status >= 300 && r.status < 400) {
         const location = r.headers.get('location')
         if (!location) throw Error('Redirect without Location')
@@ -1758,17 +1804,30 @@ async function scholarCitations(input, o, signal) {
     note: notes.join('; '),
   }
 }
+const ENGINE_SET = new Set(ENGINES)
+const EMPTY_KEY_IDENTITY = createHash('sha256').update('').digest('hex')
+// The cache key's option half does not depend on the engine or query, so it is
+// serialised once per options object instead of once per engine per query.
+const cacheKeyBaseCache = new WeakMap()
+function cacheKeyBase(o) {
+  let base = cacheKeyBaseCache.get(o)
+  if (base === undefined) {
+    base = [o.maxResults,o.safeSearch,o.blockedDomains,o.searxngUrl,o.tavilyBaseUrl,o.perplexityBaseUrl,o.perplexityModel,o.bingMarket,o.zhipuSearchEngine,o.metasoScope,o.yuanbaoMode,o.yuanbaoSite,o.keylessFirst,o.deepseekBaseUrl,o.deepseekSnippetMax,o.deepseekSnippetBudget,o.deepseekMinScore]
+    cacheKeyBaseCache.set(o, base)
+  }
+  return base
+}
 async function one(engine,q,o,signal,timeRange,key='') {
-  if(!ENGINES.includes(engine)) throw Error('Unknown engine')
-  const identity=createHash('sha256').update(String(key)).digest('hex')
+  if(!ENGINE_SET.has(engine)) throw Error('Unknown engine')
+  const identity=key?createHash('sha256').update(String(key)).digest('hex'):EMPTY_KEY_IDENTITY
   const cacheOn=o.cache!==false&&Number(o.cacheMinutes)>0
-  const cacheKey=JSON.stringify([engine,q,timeRange,o.maxResults,o.safeSearch,o.blockedDomains,o.searxngUrl,o.tavilyBaseUrl,o.perplexityBaseUrl,o.perplexityModel,o.bingMarket,o.zhipuSearchEngine,o.metasoScope,o.yuanbaoMode,o.yuanbaoSite,o.keylessFirst,o.deepseekBaseUrl,o.deepseekSnippetMax,o.deepseekSnippetBudget,o.deepseekMinScore,identity])
+  const cacheKey=cacheOn?JSON.stringify([engine,q,timeRange,...cacheKeyBase(o),identity]):''
   const hit=cacheOn?memory.get(cacheKey):null
   if(hit && Date.now()-hit.at < Number(o.cacheMinutes)*60000) return {results:hit.results,cached:true}
   const keys=o.keylessFirst&&key&&OPTIONAL_KEY_ENGINES.has(engine)?['',key]:[key]
   let lastError
   for(const attemptKey of keys) {
-    const attemptIdentity=createHash('sha256').update(String(attemptKey)).digest('hex'),seat=`${engine}:${attemptIdentity}`
+    const attemptIdentity=attemptKey?createHash('sha256').update(String(attemptKey)).digest('hex'):EMPTY_KEY_IDENTITY,seat=`${engine}:${attemptIdentity}`
     if((cooling.get(seat)||0)>Date.now()) {
       lastError=Error(`${engine} is cooling down`)
       if(attemptKey===''&&keys.length>1)continue
@@ -1794,12 +1853,17 @@ async function one(engine,q,o,signal,timeRange,key='') {
   }
   throw lastError||Error('No results')
 }
+// Multi-label public suffixes where the registrable domain is the last three
+// labels. A Set makes the lookup O(1) instead of a linear array scan.
+const TWO_LABEL_SUFFIXES = new Set(['co.uk','org.uk','ac.uk','gov.uk','com.au','net.au','org.au','co.nz','com.cn','net.cn','org.cn','com.hk','org.hk','com.tw','co.jp','ne.jp','or.jp','com.sg','com.br','co.in','co.za'])
 function siteOf(value) {
   try {
-    let host=new URL(value).hostname.toLowerCase().replace(/^www\./,'').replace(/\.+$/,'')
-    if(!host.includes('.')||host.includes(':')||/^\d{1,3}(?:\.\d{1,3}){3}$/.test(host))return host
-    const parts=host.split('.'),suffix=parts.slice(-2).join('.')
-    return ['co.uk','org.uk','ac.uk','gov.uk','com.au','net.au','org.au','co.nz','com.cn','net.cn','org.cn','com.hk','org.hk','com.tw','co.jp','ne.jp','or.jp','com.sg','com.br','co.in','co.za'].includes(suffix)&&parts.length>2?parts.slice(-3).join('.'):suffix
+    const host=new URL(value).hostname.toLowerCase().replace(/^www\./,'').replace(/\.+$/,'')
+    const last=host.lastIndexOf('.')
+    if(last<0||host.includes(':')||/^\d{1,3}(?:\.\d{1,3}){3}$/.test(host))return host
+    const prev=host.lastIndexOf('.',last-1)
+    const suffix=prev<0?host:host.slice(prev+1)
+    return TWO_LABEL_SUFFIXES.has(suffix)&&prev>0?host.slice(host.lastIndexOf('.',prev-1)+1):suffix
   } catch { return String(value).toLowerCase() }
 }
 function dedup(lists,limit) {
@@ -1807,7 +1871,7 @@ function dedup(lists,limit) {
   for(const results of lists)for(const item of results){const key=norm(item.url);if(items.has(key)){const existing=items.get(key);if(!existing.engines.includes(item.engine))existing.engines.push(item.engine)}else items.set(key,{...item,engines:[item.engine]})}
   const groups=new Map()
   for(const item of items.values()){const site=siteOf(item.url);if(!groups.has(site))groups.set(site,[]);groups.get(site).push(item)}
-  const ranked=[],buckets=[...groups.values()],longest=Math.max(0,...buckets.map(bucket=>bucket.length))
+  const ranked=[],buckets=[...groups.values()],longest=buckets.reduce((max,bucket)=>bucket.length>max?bucket.length:max,0)
   for(let offset=0;offset<longest;offset++)for(const bucket of buckets)if(bucket[offset])ranked.push(bucket[offset])
   return ranked.slice(0,limit)
 }
@@ -1817,7 +1881,7 @@ async function search(q,o,signal,{engine,timeRange,multi=false,strict=false}={})
   const onAbort=()=>budget.abort();signal?.addEventListener('abort',onAbort,{once:true})
   if(signal?.aborted)budget.abort()
   try {
-  const baseAvailable=o.enabled.filter(e=>ENGINES.includes(e))
+  const baseAvailable=o.enabled.filter(e=>ENGINE_SET.has(e))
   // Scholarly verticals are independent APIs, not aggregate members. A named
   // academic engine is callable even when it is absent from the web pool.
   const force=engine&&ACADEMIC_ENGINES.includes(engine)&&!baseAvailable.includes(engine)
@@ -1828,23 +1892,26 @@ async function search(q,o,signal,{engine,timeRange,multi=false,strict=false}={})
   const profileApplies=routeProfile!=='off'&&(configuredMode===''||configuredMode==='auto'||configuredMode==='multi')
   const primary=engine||(profileApplies?(routeProfile==='deep'?'multi':'auto'):(configuredMode||'auto'))
   if(multi || primary==='multi') {
-    const pool=(isZh(q)?o.zhPool:o.enPool).filter(e=>available.includes(e))
+    const availableSet=new Set(available)
+    const pool=(isZh(q)?o.zhPool:o.enPool).filter(e=>availableSet.has(e))
     const maxEngines=effectiveMaxEngines(o.multiMaxEngines,profileApplies?routeProfile:'off')
     const chosen=[...(pool.length?pool:available).slice(0,maxEngines>0?maxEngines:undefined)]
     const settled=await Promise.allSettled(chosen.map(e=>one(e,q,runOptions,budget.signal,timeRange)))
     const ok=settled.filter(x=>x.status==='fulfilled').map(x=>x.value.results)
     const failures=settled.map((x,i)=>x.status==='rejected'?`${chosen[i]}: ${x.reason.message}`:null).filter(Boolean)
     const target=Math.max(1,Number(o.multiMinSources)||1)
+    const chosenSet=new Set(chosen)
     if(ok.length<target)for(const e of available){
       if(ok.length>=target)break
-      if(chosen.includes(e))continue
-      try{const hit=await one(e,q,runOptions,budget.signal,timeRange);chosen.push(e);ok.push(hit.results)}catch(err){failures.push(`${e}: ${err.message}`)}
+      if(chosenSet.has(e))continue
+      try{const hit=await one(e,q,runOptions,budget.signal,timeRange);chosen.push(e);chosenSet.add(e);ok.push(hit.results)}catch(err){failures.push(`${e}: ${err.message}`)}
     }
     if(ok.length)return {mode:'multi',engines:chosen,results:dedup(ok,Math.min(Number(o.maxResults)||8,o.multiMaxResults)),failures}
   }
   const preferred=primary==='auto'||primary==='multi'?(isZh(q)?'bing':'ddg'):primary
-  const chain=(strict ? [preferred] : [preferred,...o.fallback,...available]).filter((x,i,a)=>available.includes(x)&&a.indexOf(x)===i)
-  const failures=[]; for(const e of chain) { if(budget.signal.aborted)break;try { const hit=await one(e,q,runOptions,budget.signal,timeRange); return {mode:'single',engine:e,fallback:e!==preferred,results:hit.results,cached:hit.cached,failures} } catch(err) { failures.push(`${e}: ${err.message}`); if(signal?.aborted) throw Error('Search cancelled'); if(!o.fallbackOn.includes(classifyFailure(err)))throw Error(`Search stopped after ${e} failed [${classifyFailure(err)}]: ${err.message}`) } }
+  const availableSet=new Set(available)
+  const chain=strict?[preferred]:[...new Set([preferred,...o.fallback,...available])].filter(x=>availableSet.has(x))
+  const failures=[]; for(const e of chain) { if(budget.signal.aborted)break;try { const hit=await one(e,q,runOptions,budget.signal,timeRange); return {mode:'single',engine:e,fallback:e!==preferred,results:hit.results,cached:hit.cached,failures} } catch(err) { failures.push(`${e}: ${err.message}`); if(signal?.aborted) throw Error('Search cancelled'); const failureClass=classifyFailure(err); if(!o.fallbackOn.includes(failureClass))throw Error(`Search stopped after ${e} failed [${failureClass}]: ${err.message}`) } }
   return {mode:'failed',results:[],failures}
   } finally {clearTimeout(timer);signal?.removeEventListener('abort',onAbort)}
 }
