@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
-import { classifyFailure, ensurePluginMcp, FreeSearchPlugin, pluginStillEnabled, removePluginMcp } from './index.mjs'
+import { assessResultQuality, classifyFailure, effectiveSearchBudgetMs, ensurePluginMcp, FreeSearchPlugin, pluginStillEnabled, removePluginMcp } from './index.mjs'
 
 const context = () => ({ abort: new AbortController().signal })
 const json = value => new Response(JSON.stringify(value), { status: 200, headers: { 'content-type': 'application/json' } })
@@ -20,7 +20,7 @@ test('Magpie 只声明 settings 面板，不注册独立插件页面', () => {
   assert.match(p.magpie.summary.zh, /21/)
   assert.ok(Buffer.byteLength(p.magpie.summary.zh, 'utf8') <= 300)
   assert.ok(p.magpie.summary.en)
-  assert.equal(p.version, '0.10.9')
+  assert.equal(p.version, '0.11.0')
   assert.equal(p.magpie.panels[0].slot, 'settings')
   assert.equal(p.magpie.panels[0].file, 'page/index.html')
   assert.equal(p.magpie.page, undefined)
@@ -1328,4 +1328,105 @@ if(process.argv[2]==='hold') setTimeout(()=>{}, 20000)
   } finally {
     rmSync(dir,{recursive:true,force:true})
   }
+})
+
+test('Keenable MCP 兼容 [srh_…] 前缀结果块并忽略 CRLF (#229)', async () => {
+  const { tool } = await FreeSearchPlugin({}, { enabled: ['keenable'], mode: 'keenable', extraTools: true })
+  const text = [
+    '[srh_abc1] Title: Prefixed result',
+    '[srh_abc1] URL: https://example.com/srh',
+    '[srh_abc1] Published: 2026-02-02',
+    '[srh_abc1] Snippets:',
+    'first line',
+    'second line',
+    'third line',
+    'fourth line',
+  ].join('\r\n')
+  await withFetch(async () => json({ jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text }] } }), async () => {
+    const r = JSON.parse(await tool.web_search.execute({ query: 'keenable prefixed' }, context()))
+    assert.equal(r.results[0].url, 'https://example.com/srh')
+    assert.equal(r.results[0].title, 'Prefixed result')
+    assert.equal(r.results[0].date, '2026-02-02')
+    assert.match(r.results[0].snippet, /first line second line third line/)
+    assert.ok(!r.results[0].snippet.includes('fourth line'))
+  })
+})
+
+test('搜索预算：0 跟随搜索强度档位，正数夹在 1–120 秒', () => {
+  assert.equal(effectiveSearchBudgetMs(0, 'off'), 30000)
+  assert.equal(effectiveSearchBudgetMs(0, 'fast'), 8000)
+  assert.equal(effectiveSearchBudgetMs(0, 'balanced'), 15000)
+  assert.equal(effectiveSearchBudgetMs(0, 'deep'), 30000)
+  assert.equal(effectiveSearchBudgetMs(500, 'fast'), 1000)
+  assert.equal(effectiveSearchBudgetMs(500000, 'fast'), 120000)
+  assert.equal(effectiveSearchBudgetMs(-5, 'balanced'), 15000)
+  assert.equal(effectiveSearchBudgetMs('abc', 'deep'), 30000)
+  assert.equal(effectiveSearchBudgetMs(12345.6, 'off'), 12346)
+})
+
+test('结果质量评估：覆盖率、重复与垃圾域名按上游阈值判定', () => {
+  const good = assessResultQuality({ query: 'codex desktop search', sources: [
+    { title: 'Codex desktop search guide', snippet: 'how codex desktop works', url: 'https://a.example/x' },
+    { title: 'Desktop search tips', snippet: 'codex search', url: 'https://b.example/y' },
+  ] })
+  assert.equal(good.level, 'high')
+  assert.equal(good.lowConfidence, false)
+  assert.equal(good.coverage, 1)
+
+  const empty = assessResultQuality({ query: 'anything', sources: [] })
+  assert.equal(empty.level, 'low')
+  assert.deepEqual(empty.reasons, ['empty'])
+
+  const irrelevant = assessResultQuality({ query: 'quantum chromodynamics', sources: [
+    { title: 'Cooking recipes', snippet: 'pasta', url: 'https://cooking.example/a' },
+    { title: 'Gardening', snippet: 'tomatoes', url: 'https://garden.example/b' },
+  ] })
+  assert.equal(irrelevant.lowConfidence, true)
+  assert.ok(irrelevant.reasons.includes('low-relevance'))
+
+  const duplicates = assessResultQuality({ query: 'dup query', sources: [
+    { title: 'dup query', snippet: 'x', url: 'https://same.example/a' },
+    { title: 'dup query', snippet: 'x', url: 'https://same.example/a' },
+    { title: 'dup query', snippet: 'x', url: 'https://same.example/a' },
+  ] })
+  assert.ok(duplicates.reasons.includes('duplicate'))
+
+  const spam = assessResultQuality({ query: 'spam query', sources: [
+    { title: 'spam query', snippet: 'x', url: 'https://casino1.com/a' },
+    { title: 'spam query', snippet: 'x', url: 'https://spam.org/b' },
+  ] })
+  assert.ok(spam.reasons.includes('spam'))
+
+  const zh = assessResultQuality({ query: '人工智能 搜索', sources: [
+    { title: '人工智能搜索工具', snippet: '', url: 'https://a.example/z' },
+  ] })
+  assert.equal(zh.lowConfidence, false)
+  assert.equal(zh.coverage, 1)
+})
+
+test('结果质量门控默认关闭；开启后跳过低质引擎继续回退', async () => {
+  const routes = url => String(url).includes('api.github.com')
+    ? json({ items: [{ html_url: 'https://github.com/a/b', full_name: 'a/b', description: 'unrelated widget' }] })
+    : json({ hits: Array.from({ length: 3 }, (_, i) => ({ url: `https://news.example/${i}`, title: `Codex desktop search ${i}`, points: 10, num_comments: 1, created_at: '2026-12-01T00:00:00Z' })) })
+  const options = { enabled: ['github', 'hackernews'], mode: 'github', fallback: ['hackernews'], extraTools: true }
+
+  const off = await FreeSearchPlugin({}, options)
+  await withFetch(async url => routes(url), async () => {
+    const r = JSON.parse(await off.tool.web_search.execute({ query: 'codex desktop search' }, context()))
+    assert.equal(r.engine, 'github')
+    assert.equal(r.meta.engineUsed, 'github')
+    assert.equal(r.meta.quality.level, 'low')
+    assert.equal(r.meta.degraded, true)
+  })
+
+  const on = await FreeSearchPlugin({}, { ...options, qualityGate: 'on' })
+  await withFetch(async url => routes(url), async () => {
+    const r = JSON.parse(await on.tool.web_search.execute({ query: 'codex desktop search' }, context()))
+    assert.equal(r.engine, 'hackernews')
+    assert.ok(r.results.length >= 3)
+    assert.equal(r.meta.engineUsed, 'hackernews')
+    assert.ok(r.meta.fallbackChain.includes('github'))
+    assert.equal(r.meta.quality.level, 'high')
+    assert.equal(r.meta.degraded, true)
+  })
 })

@@ -58,6 +58,11 @@
           <small class="hint">仅当默认模式为 Auto / Multi 时生效，点名具体引擎不受影响；Deep 未设置并发上限时默认使用 6 个来源。</small>
         </div>
         <div class="row">
+          <label class="label" for="searchBudgetMs">搜索总预算 (ms)</label>
+          <div class="control"><input id="searchBudgetMs" type="number" min="0" max="120000" step="1000"></div>
+          <small class="hint">0 = 跟随搜索强度：Fast 8s / Balanced 15s / 其余 30s；有效值夹在 1–120 秒。</small>
+        </div>
+        <div class="row">
           <label class="label" for="safeSearch">安全搜索</label>
           <div class="control">
             <select id="safeSearch">
@@ -158,6 +163,13 @@
         <h2 id="fallback-title">回退策略 <span class="meta">失败类别</span></h2>
         <p class="hint">勾选允许触发回退的失败类别。取消某类后，遇到该类失败会停止并显示原错误。</p>
         <div id="fallbackOn" class="checks compact"></div>
+        <label class="row switch">
+          <input id="qualityGate" type="checkbox">
+          <span class="label">
+            <strong>结果质量门控</strong>
+            <small class="hint">上游 1.3.5：单引擎结果明显低质（空结果 / 覆盖率 &lt; 0.2 / 高度重复 / 全为垃圾域名）且仍有候选时继续回退，最后保留得分最高的一份；默认关闭以保持既有行为。</small>
+          </span>
+        </label>
       </section>
 
       <section class="panel wide" aria-labelledby="engines-title">

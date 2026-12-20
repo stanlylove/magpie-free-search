@@ -29,6 +29,8 @@
   const defaults = {
     mode:'auto',
     searchProfile:'off',
+    searchBudgetMs:0,
+    qualityGate:false,
     enabled:ids.filter(x=>x!=='searxng'),
     fallback:['bing','ddg','ddg-lite','anysearch','tavily','you','wikipedia'],
     fallbackOn:failureClasses.map(([id])=>id),
@@ -101,6 +103,8 @@
   const snapshot = () => JSON.stringify({
     mode: $('mode').value,
     searchProfile: $('searchProfile').value,
+    searchBudgetMs: $('searchBudgetMs').value,
+    qualityGate: $('qualityGate').checked,
     safeSearch: $('safeSearch').value,
     fallback: $('fallback').value,
     zhPool: $('zhPool').value,
@@ -183,11 +187,12 @@
     setupFilter('scholarFilter', 'scholarFilterClear', 'scholarFilterCount', 'scholarFilterEmpty', 'scholar')
     setupFilter('keyedFilter', 'keyedFilterClear', 'keyedFilterCount', 'keyedFilterEmpty', 'keyed')
     const render = value => {
-      for (const id of ['mode','searchProfile','safeSearch','cacheMinutes','maxResults','bingMarket','multiMaxEngines','multiMinSources','multiMaxResults','deepseekSnippetMax','deepseekSnippetBudget','deepseekMinScore','searxngUrl','tavilyBaseUrl','perplexityBaseUrl','perplexityModel','deepseekBaseUrl','zhipuSearchEngine','metasoScope','yuanbaoMode','yuanbaoSite']) $(id).value = value[id] ?? ''
+      for (const id of ['mode','searchProfile','safeSearch','cacheMinutes','maxResults','searchBudgetMs','bingMarket','multiMaxEngines','multiMinSources','multiMaxResults','deepseekSnippetMax','deepseekSnippetBudget','deepseekMinScore','searxngUrl','tavilyBaseUrl','perplexityBaseUrl','perplexityModel','deepseekBaseUrl','zhipuSearchEngine','metasoScope','yuanbaoMode','yuanbaoSite']) $(id).value = value[id] ?? ''
       if (!['off','fast','balanced','deep'].includes($('searchProfile').value)) $('searchProfile').value = 'off'
       for (const id of ['zhPool','enPool','fallback','blockedDomains']) $(id).value = (value[id] || []).join(', ')
       $('cache').checked = value.cache !== false
       $('extract').checked = value.extract === 'simple'
+      $('qualityGate').checked = value.qualityGate === 'on' || value.qualityGate === true
       $('keylessFirst').checked = value.keylessFirst !== false
       $('extraTools').checked = value.extraTools === true
       $('toolbox').checked = value.toolbox === true
@@ -219,11 +224,12 @@
       try {
         const next = { ...o }
         for (const id of ['mode','searchProfile','safeSearch','bingMarket','searxngUrl','tavilyBaseUrl','perplexityBaseUrl','perplexityModel','deepseekBaseUrl','zhipuSearchEngine','metasoScope','yuanbaoSite']) next[id] = $(id).value.trim()
-        for (const id of ['cacheMinutes','maxResults','multiMaxEngines','multiMinSources','multiMaxResults','deepseekSnippetMax','deepseekSnippetBudget','deepseekMinScore']) next[id] = Number($(id).value)
+        for (const id of ['cacheMinutes','maxResults','searchBudgetMs','multiMaxEngines','multiMinSources','multiMaxResults','deepseekSnippetMax','deepseekSnippetBudget','deepseekMinScore']) next[id] = Number($(id).value)
         next.yuanbaoMode = Number($('yuanbaoMode').value)
         for (const id of ['zhPool','enPool','fallback','blockedDomains']) next[id] = split($(id).value)
         next.cache = $('cache').checked
         next.extract = $('extract').checked ? 'simple' : 'off'
+        next.qualityGate = $('qualityGate').checked ? 'on' : 'off'
         next.keylessFirst = $('keylessFirst').checked
         next.extraTools = $('extraTools').checked
         next.toolbox = $('toolbox').checked
@@ -232,6 +238,7 @@
         next.disabledTools = [...$('tools').querySelectorAll('input:not(:checked)')].map(x=>x.value)
         if (!next.enabled.length) throw new Error('请至少启用一个聚合来源')
         if (next.cacheMinutes < 0 || next.cacheMinutes > 60 || next.maxResults < 1 || next.maxResults > 20 || next.deepseekMinScore < 0 || next.deepseekMinScore > 3) throw new Error('缓存时间、结果数量或质量分超出允许范围')
+        if (!Number.isFinite(next.searchBudgetMs) || next.searchBudgetMs < 0 || next.searchBudgetMs > 120000) throw new Error('搜索总预算必须在 0–120000 毫秒之间')
         if (next.multiMaxEngines < 0 || next.multiMaxEngines > 20 || next.multiMinSources < 1 || next.multiMinSources > 10 || next.multiMaxResults < 1 || next.multiMaxResults > 100) throw new Error('Multi 并发参数超出允许范围')
         if (next.deepseekSnippetMax < 0 || next.deepseekSnippetMax > 10000 || next.deepseekSnippetBudget < 0 || next.deepseekSnippetBudget > 100000) throw new Error('DeepSeek 摘要上限或预算超出允许范围')
         if (next.bingMarket && !/^[a-z]{2}-[A-Z]{2}$/.test(next.bingMarket)) throw new Error('Bing 市场应留空或使用 zh-CN / en-US 这类格式')

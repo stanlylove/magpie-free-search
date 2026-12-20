@@ -2,6 +2,29 @@
 
 本项目的插件版本、Git 标签和 GitHub Release 使用同一个版本号。每条记录同时标注本次同步的上游 `DDDMUC/dsh-free-search` 版本与提交，便于核对移植范围。
 
+## 0.11.0 — 2026-12-19
+
+上游基线：`DDDMUC/dsh-free-search` `1.3.6`（提交 `6bdf8a0`），新增移植 `c0b34b9`、`32eb694`。
+
+### 新增与修复
+
+- **Keenable MCP 前缀解析（上游 #229）**：结果块首行支持 `[srh_…] Title:` / `URL:` / `Published:` / `Snippets:` 可选前缀，统一 CRLF，标题去空白，摘要最多 3 行；无前缀的旧格式保持兼容；匿名档失败后仍按既有 `keylessFirst` 逻辑回退到带密钥档。
+- **可配置搜索预算**：新增 `searchBudgetMs`（0 = 跟随 `searchProfile`：`fast` 8s / `balanced` 15s / `off`、`deep` 30s；显式正数夹在 1–120s 并取整），替换原固定 30 秒总预算。
+- **结果质量评估**：新增 `assessResultQuality()` 与 `queryTerms()`（拉丁词整词、CJK 双字切分，停用词过滤），判定 `empty`、`low-relevance`（覆盖率 < 0.2）、`duplicate`（≥3 条且唯一 URL 占比 < 0.5）、`spam`（全部落在明显垃圾域名）。
+- **可选质量门控**：`qualityGate`（默认 `off`，保持既有行为）。开启后，单引擎结果低置信且 `fallbackOn` 含 `invalid-response`、链上仍有候选时继续回退，保留得分最高的低质备选并在最后返回。
+- **可观测 meta**：搜索返回新增 `meta`：`engineUsed`、`latencyMs`、`degraded`、`fallbackChain`、`failureReason`、`resultCount`、`quality`，只作信号，不改变引擎解析结果。
+- 设置页新增“搜索总预算 (ms)”输入与“结果质量门控”开关。
+
+### 与上游的差异
+
+- 上游 1.3.5 的质量门控默认开启；本插件默认 `off`，避免改变既有搜索结果选择，需要时可在设置页开启。
+- 上游的搜索活动面板、`search_trace` 的 Symbol 附加与 DSH 设置页 UI 未移植；本插件直接把 meta 放进 JSON 输出。
+
+### 验证
+
+- `node --check index.mjs`、`node --check page/app.js`：通过。
+- `node --test test.mjs`：101 项全部通过，0 失败；新增 Keenable 前缀、预算夹取、质量评估、质量门控四组离线用例（mock `fetch`，不访问真实供应商）。
+
 ## 0.10.9 — 2026-12-17
 
 上游基线：`DDDMUC/dsh-free-search` `1.3.4`（提交 `bdff48f`）
