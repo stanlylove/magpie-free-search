@@ -2,6 +2,21 @@
 
 本项目的插件版本、Git 标签和 GitHub Release 使用同一个版本号。每条记录同时标注本次同步的上游 `DDDMUC/dsh-free-search` 版本与提交，便于核对移植范围。
 
+## 0.11.2 — 2026-12-21
+
+上游基线：`DDDMUC/dsh-free-search` `1.3.7`（提交 `4ee8d77`）
+
+### 许可证同步
+
+- 按维护者要求，将本项目许可证同步为上游 `1.3.7` 的 MIT + NO CLAUDE License (MITNC-1.0)，`LICENSE` 保留 `dsh-free-search contributors` 与 `stanlylove` 版权声明。
+- `package.json` 的 `license` 字段改为 `SEE LICENSE IN LICENSE`；README 许可与致谢同步更新。
+- `0.11.1` 条目中的许可证说明为当时状态，现由本版本完成许可证切换。
+
+### 验证
+
+- `node --check index.mjs`、`node --check page/app.js`：通过。
+- `node --test test.mjs`：104 项全部通过，0 失败；新增许可证文件、版权声明与 `package.json` 许可证字段断言。
+
 ## 0.11.1 — 2026-12-21
 
 上游基线：`DDDMUC/dsh-free-search` `1.3.7`（提交 `4ee8d77`）
