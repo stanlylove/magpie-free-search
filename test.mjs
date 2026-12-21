@@ -20,7 +20,7 @@ test('Magpie 只声明 settings 面板，不注册独立插件页面', () => {
   assert.match(p.magpie.summary.zh, /21/)
   assert.ok(Buffer.byteLength(p.magpie.summary.zh, 'utf8') <= 300)
   assert.ok(p.magpie.summary.en)
-  assert.equal(p.version, '0.11.0')
+  assert.equal(p.version, '0.11.1')
   assert.equal(p.magpie.panels[0].slot, 'settings')
   assert.equal(p.magpie.panels[0].file, 'page/index.html')
   assert.equal(p.magpie.page, undefined)
@@ -236,6 +236,28 @@ test('网页抓取仍允许公网 IPv6 与公网 IPv4 映射地址', async () =>
       assert.match(JSON.parse(await tool.web_fetch.execute({url},context())).content,/public page/)
   })
   assert.equal(seen.length,2)
+})
+
+test('网页抓取逐跳拦截重定向到私网地址，不请求内网目标', async () => {
+  const { tool }=await FreeSearchPlugin({}, {extraTools:true})
+  const seen=[]
+  await withFetch(async url => {
+    seen.push(String(url))
+    return new Response(null,{status:302,headers:{location:'http://127.0.0.1/internal'}})
+  }, async () => {
+    await assert.rejects(tool.web_fetch.execute({url:'http://93.184.216.34/start'},context()),/private|reserved/i)
+  })
+  assert.deepEqual(seen,['http://93.184.216.34/start'])
+})
+
+test('学术全文拒绝 PDF 内容类型，不把二进制当正文解析', async () => {
+  const { tool }=await FreeSearchPlugin({}, {extraTools:true})
+  let called=0
+  await withFetch(async () => { called++; return new Response('%PDF-1.4',{status:200,headers:{'content-type':'application/pdf'}}) }, async () => {
+    const r=JSON.parse(await tool.scholar_fulltext.execute({url:'http://93.184.216.34/paper'},context()))
+    assert.match(r.note,/PDF full text is not parsed/)
+  })
+  assert.equal(called,1)
 })
 
 test('超大响应被截断前拒绝，而不是读取后静默返回', async () => {

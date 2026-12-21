@@ -2,6 +2,26 @@
 
 本项目的插件版本、Git 标签和 GitHub Release 使用同一个版本号。每条记录同时标注本次同步的上游 `DDDMUC/dsh-free-search` 版本与提交，便于核对移植范围。
 
+## 0.11.1 — 2026-12-21
+
+上游基线：`DDDMUC/dsh-free-search` `1.3.7`（提交 `4ee8d77`）
+
+### 同步结论
+
+- 上游 `1.3.6..1.3.7` 共 4 个提交（`a7f3341`、`bc09919`、`2026cb5`、`4ee8d77`）：安全修复 `#230` / `#231` / `#232`、对应测试、发布版本号与许可证变更。
+- `#230` / `#232` 修复 DSH 外置扩展密钥状态渲染与无头浏览器 SSRF 守卫（`lib/client.js`、`lib/browser_guard.js`、`lib/fetch_provider.js` 浏览器路径）；本插件没有浏览器抓取层，外置密钥由 Magpie 搜索 API 管理，不适用。
+- `#231` 为 `scholar_fulltext` 的 PDF 二进制下载固定 DNS 解析结果；本插件 `scholar_fulltext` 不下载或解析 PDF，只抓取 HTML/XML/文本并返回 PDF 链接，不涉及该路径。
+- 搜索、抓取正文、失败分类与缓存逻辑无其他改动，本版本不修改运行时逻辑；补充两条离线回归测试，确认网页抓取逐跳拦截重定向到私网地址、学术全文拒绝 `application/pdf` 响应。
+
+### 许可证提示
+
+- 上游 `1.3.7` 起改为 MIT + NO CLAUDE License (MITNC-1.0)。本仓库当前代码基线截至上游 `1.3.6`，继续使用 MIT 许可证；后续移植 `1.3.7` 及之后代码前需评估许可证兼容性。
+
+### 验证
+
+- `node --check index.mjs`、`node --check page/app.js`：通过。
+- `node --test test.mjs`：103 项全部通过，0 失败；新增用例均使用 mock `fetch`，不访问真实供应商。
+
 ## 0.11.0 — 2026-12-19
 
 上游基线：`DDDMUC/dsh-free-search` `1.3.6`（提交 `6bdf8a0`），新增移植 `c0b34b9`、`32eb694`。
