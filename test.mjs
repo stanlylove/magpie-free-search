@@ -20,7 +20,7 @@ test('Magpie 只声明 settings 面板，不注册独立插件页面', () => {
   assert.match(p.magpie.summary.zh, /21/)
   assert.ok(Buffer.byteLength(p.magpie.summary.zh, 'utf8') <= 300)
   assert.ok(p.magpie.summary.en)
-  assert.equal(p.version, '0.11.2')
+  assert.equal(p.version, '0.12.0')
   assert.equal(p.magpie.panels[0].slot, 'settings')
   assert.equal(p.magpie.panels[0].file, 'page/index.html')
   assert.equal(p.magpie.page, undefined)
@@ -209,6 +209,46 @@ test('并发结果按可注册域名轮转，减少单站点占满首屏', async
       const r=JSON.parse(await tool.multi_search.execute({query:'site diversity test'},context()))
       assert.deepEqual(r.results.map(x=>new URL(x.url).hostname),['www.npmjs.com','github.com','www.npmjs.com'])
     })
+})
+
+test('搜索错误信息会脱敏 API key（通用模式与当前密钥）', async () => {
+  const hooks=await FreeSearchPlugin({}, {})
+  const key='brave-secret-key-123456'
+  await withFetch(async()=>{ throw Error(`upstream failed api_key=${key} with Bearer ${key}`) },async()=>{
+    await assert.rejects(hooks.search.brave.execute({query:'redaction test',count:1,key},context()),error=>{
+      assert.ok(!String(error.message).includes(key),'错误信息不得包含密钥')
+      assert.match(String(error.message),/\*\*\*/)
+      return true
+    })
+  })
+})
+
+test('multi_search 输出为无损 JSON 且不携带内部 Symbol (#235)', async () => {
+  const { tool }=await FreeSearchPlugin({}, { enabled:['npm','github'], mode:'multi', enPool:['npm','github'], extraTools:true })
+  await withFetch(async url => String(url).includes('npmjs.org')
+    ? json({objects:[{package:{name:'react',version:'1',links:{npm:'https://www.npmjs.com/package/react'}}}]})
+    : json({items:[{html_url:'https://github.com/example/project',full_name:'example/project',description:'repository'}]}),async()=>{
+      const raw=await tool.multi_search.execute({query:'lossless json test'},context())
+      const value=JSON.parse(raw)
+      assert.deepEqual(Object.getOwnPropertySymbols(value),[])
+      assert.deepEqual(JSON.parse(JSON.stringify(value)),value)
+    })
+})
+
+test('research 不抓取搜索结果中的私网地址', async () => {
+  const { tool }=await FreeSearchPlugin({}, { enabled:['npm'], mode:'multi', enPool:['npm'], zhPool:['npm'], extraTools:true })
+  const seen=[]
+  await withFetch(async url=>{
+    seen.push(String(url))
+    if(String(url).includes('npmjs.org'))return json({objects:[{package:{name:'react',version:'1',links:{npm:'http://127.0.0.1/secret'}}}]})
+    if(String(url).includes('127.0.0.1'))throw Error('private target must not be fetched')
+    return new Response('<html><body>public page</body></html>',{headers:{'content-type':'text/html'}})
+  },async()=>{
+    const r=JSON.parse(await tool.research.execute({question:'react private test',depth:1},context()))
+    assert.equal(r.documents.length,0)
+    assert.ok(r.notes.some(n=>/private|reserved/i.test(n)))
+  })
+  assert.ok(seen.every(u=>!u.includes('127.0.0.1')),'不得请求私网目标')
 })
 
 test('网页抓取拒绝回环地址，且不发起任何网络请求', async () => {

@@ -137,7 +137,7 @@ const DEFAULTS = {
   disabledTools: [],
   toolbox: false,
 }
-const UA = 'magpie-free-search-port/0.11.2 (+https://github.com/stanlylove/magpie-free-search)'
+const UA = 'magpie-free-search-port/0.12.0 (+https://github.com/stanlylove/magpie-free-search)'
 const memory = new Map(), cooling = new Map(), documents = new Map()
 // Magpie accepts JSON Schema directly. Avoid Bun's implicit network install of
 // @opencode-ai/plugin when loading an unpacked local folder (20s host deadline).
@@ -1611,7 +1611,7 @@ async function fetchPublicPage(url,o,signal) {
     for(let i=0;i<4;i++) {
       if(blocked(u.href,o))throw Error('Domain blocked')
       await assertPublicHost(u)
-    const r=await fetch(u.href,{signal:ctrl.signal,redirect:'manual',headers:{'User-Agent':'Mozilla/5.0 (compatible; MagpieFreeSearch/0.11.2; +https://github.com/stanlylove/magpie-free-search)'}})
+    const r=await fetch(u.href,{signal:ctrl.signal,redirect:'manual',headers:{'User-Agent':'Mozilla/5.0 (compatible; MagpieFreeSearch/0.12.0; +https://github.com/stanlylove/magpie-free-search)'}})
       if(r.status>=300&&r.status<400) { const location=r.headers.get('location');if(!location)throw Error('Redirect without Location');u=safeUrl(new URL(location,u).href);continue }
       if(!r.ok)throw Object.assign(Error(`HTTP ${r.status}${retryAfterHint(r)}`),{status:r.status,retryAfter:r.headers.get('retry-after')||''})
       if(Number(r.headers.get('content-length')||0)>1000000)throw Error('Page too large')
@@ -1645,7 +1645,7 @@ async function fetchOaText(url, o, signal) {
     for (let i = 0; i < 4; i += 1) {
       if (blocked(u.href, o)) throw Error('Domain blocked')
       await assertPublicHost(u)
-    const r = await fetch(u.href, { signal: ctrl.signal, redirect: 'manual', headers: { 'User-Agent': `Mozilla/5.0 (compatible; MagpieFreeSearch/0.11.2; +https://github.com/stanlylove/magpie-free-search)`, accept: 'text/html,application/xhtml+xml,application/xml,text/plain;q=0.8,*/*;q=0.5' } })
+    const r = await fetch(u.href, { signal: ctrl.signal, redirect: 'manual', headers: { 'User-Agent': `Mozilla/5.0 (compatible; MagpieFreeSearch/0.12.0; +https://github.com/stanlylove/magpie-free-search)`, accept: 'text/html,application/xhtml+xml,application/xml,text/plain;q=0.8,*/*;q=0.5' } })
       if (r.status >= 300 && r.status < 400) {
         const location = r.headers.get('location')
         if (!location) throw Error('Redirect without Location')
@@ -1893,6 +1893,30 @@ function cacheKeyBase(o) {
   }
   return base
 }
+const SECRET_PATTERNS = [
+  /\b(?:sk|pk|ak)-[A-Za-z0-9_-]{8,}/g,
+  /\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi,
+  /\b(?:x-api-key|api[_-]?key|access[_-]?token|secret[_-]?key)(["']?\s*[:=]\s*["']?)[A-Za-z0-9._~+/=-]{8,}/gi,
+  /([?&](?:key|api_key|token|access_token)=)[^&\s"']{6,}/gi,
+]
+function redactSecrets(input, extra = []) {
+  let out = String(input ?? '')
+  for (const value of extra) {
+    if (typeof value === 'string' && value.length >= 8 && out.includes(value)) out = out.split(value).join('***')
+  }
+  return out.replace(SECRET_PATTERNS[0], '***').replace(SECRET_PATTERNS[1], 'Bearer ***')
+    .replace(SECRET_PATTERNS[2], (_match, prefix) => `${prefix}***`)
+    .replace(SECRET_PATTERNS[3], (_match, prefix) => `${prefix}***`)
+}
+function redactError(error, key = '') {
+  if (!error) return error
+  const raw = String(error.message ?? error)
+  const clean = redactSecrets(raw, [key])
+  if (clean === raw) return error
+  const copy = new Error(clean)
+  for (const prop of ['status', 'retryAfter', 'code', 'baiduCode']) if (error[prop] !== undefined) copy[prop] = error[prop]
+  return copy
+}
 async function one(engine,q,o,signal,timeRange,key='') {
   if(!ENGINE_SET.has(engine)) throw Error('Unknown engine')
   const identity=key?createHash('sha256').update(String(key)).digest('hex'):EMPTY_KEY_IDENTITY
@@ -1917,7 +1941,7 @@ async function one(engine,q,o,signal,timeRange,key='') {
         return {results,cached:false}
       }
       catch(err) {
-        lastError=err
+        lastError=redactError(err,attemptKey)
         if(signal?.aborted)throw Error('Search cancelled')
         const reason=String(err)
         if(/HTTP (401|402|403)/i.test(reason)) cooling.set(seat,Date.now()+5*60000)

@@ -2,6 +2,23 @@
 
 本项目的插件版本、Git 标签和 GitHub Release 使用同一个版本号。每条记录同时标注本次同步的上游 `DDDMUC/dsh-free-search` 版本与提交，便于核对移植范围。
 
+## 0.12.0 — 2026-12-21
+
+上游基线：`DDDMUC/dsh-free-search` `1.4.1`（提交 `ed002cb`）
+
+### 同步结论
+
+- 上游 `1.3.7..1.4.1` 的主要改动：`#235` `multi_search` 无损 JSON、`ff7cf46` 统一出站 URL 守卫与 DNS/代理预检、`c3eeff6` 脱敏诊断导出、`182e735` 设置页与多密钥配额轮换、DSH 设置页底栏修复、源码拆分重构及文档/徽章更新。
+- 已移植/加固：搜索错误信息新增通用密钥脱敏（`redactSecrets` / `redactError`），覆盖 `Bearer`、`api_key=`、`sk-` 等模式及当前调用密钥；新增 `multi_search` 无损 JSON 与 `research` 私网结果不抓取回归。
+- 保留并复核：`web_fetch`、`research`、`scholar_fulltext` 共用同一套私网/保留地址与逐跳重定向校验；PDF 仍只返回链接不下载。
+- 未移植（不适用于 Magpie）：无头浏览器 SSRF 守卫、代理隧道预检、PDF 二进制 DNS 固定（本插件不下载 PDF）、多密钥 `quotaKeyFailover`（Magpie 每个搜索 API 只有一把密钥）、DSH 设置页 UI/活动面板/诊断导出界面与源码拆分重构。
+- 已知边界：Magpie 插件运行在平台 `fetch` 上，无法使用 Node 原生 `lookup` 固定连接地址；抓取前仍逐跳解析并拒绝私网/保留地址。
+
+### 验证
+
+- `node --check index.mjs`、`node --check page/app.js`：通过。
+- `node --test test.mjs`：107 项全部通过，0 失败；新增错误脱敏、`multi_search` 无损 JSON、`research` 私网拦截用例。
+
 ## 0.11.2 — 2026-12-21
 
 上游基线：`DDDMUC/dsh-free-search` `1.3.7`（提交 `4ee8d77`）
