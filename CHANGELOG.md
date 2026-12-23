@@ -2,6 +2,21 @@
 
 本项目的插件版本、Git 标签和 GitHub Release 使用同一个版本号。每条记录同时标注本次同步的上游 `DDDMUC/dsh-free-search` 版本与提交，便于核对移植范围。
 
+## 0.13.1 — 2026-12-23
+
+上游基线：`DDDMUC/dsh-free-search` `1.4.5`（提交 `533efae`）
+
+### 同步结论
+
+- 上游 `1.4.4..1.4.5` 仅包含 `8462b13` 及发布/文档提交：为 DSH 的 `lib/mcp_adapter.js` 增加 streamable-http MCP 调用的 `searchProxy` / 环境代理路由，并补充对应断言脚本与文档。
+- 本插件的 Exa、Parallel、Keenable、阿里云百炼等 MCP 风格搜索调用走 Magpie 宿主 `fetch`，不维护 DSH 的搜索/抓取代理层或独立 MCP 适配器；该改动不适用于本插件，未新增代理隧道或运行时依赖。
+- 已复核既有 MCP 引擎解析、SSE 响应、失败分类、密钥隔离和安全校验路径，运行时行为与 `0.13.0` 保持一致；版本与上游基线同步到 `0.13.1`。
+
+### 验证
+
+- `node --check index.mjs`、`node --check page/app.js`：通过。
+- `node --test test.mjs`：111 项全部通过，0 失败；全部使用 mock `fetch`，未调用真实付费供应商。
+
 ## 0.13.0 — 2026-12-23
 
 上游基线：`DDDMUC/dsh-free-search` `1.4.4`（提交 `117a7f2`）
