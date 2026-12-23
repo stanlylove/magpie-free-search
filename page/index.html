@@ -51,16 +51,16 @@
             <select id="searchProfile">
               <option value="off">跟随默认模式</option>
               <option value="fast">Fast · 单引擎</option>
-              <option value="balanced">Balanced · 单引擎</option>
+              <option value="balanced">Balanced · 多引擎</option>
               <option value="deep">Deep · 多引擎</option>
             </select>
           </div>
-          <small class="hint">仅当默认模式为 Auto / Multi 时生效，点名具体引擎不受影响；Deep 未设置并发上限时默认使用 6 个来源。</small>
+          <small class="hint">仅当默认模式为 Auto / Multi 时生效，点名具体引擎不受影响；Fast 单引擎 8s，Balanced 多引擎默认最多 3 源 15s，Deep 多引擎默认最多 6 源、目标 2 源 30s。</small>
         </div>
         <div class="row">
           <label class="label" for="searchBudgetMs">搜索总预算 (ms)</label>
           <div class="control"><input id="searchBudgetMs" type="number" min="0" max="120000" step="1000"></div>
-          <small class="hint">0 = 跟随搜索强度：Fast 8s / Balanced 15s / 其余 30s；有效值夹在 1–120 秒。</small>
+          <small class="hint">0 = 跟随搜索强度：Fast 8s / Balanced 15s / off 与 Deep 30s；有效值夹在 1–120 秒。</small>
         </div>
         <div class="row">
           <label class="label" for="safeSearch">安全搜索</label>
@@ -112,7 +112,7 @@
         <div class="row">
           <label class="label" for="cacheMinutes">缓存时长</label>
           <div class="control"><input id="cacheMinutes" type="number" min="0" max="60"></div>
-          <small class="hint">分钟；0 表示关闭缓存，只存在当前插件进程内。</small>
+          <small class="hint">分钟；留空默认 5 分钟，0 表示关闭缓存，只存在当前插件进程内。</small>
         </div>
         <label class="row switch">
           <input id="cache" type="checkbox">
@@ -145,17 +145,17 @@
         <div class="row">
           <label class="label" for="multiMaxEngines">并发引擎上限</label>
           <div class="control"><input id="multiMaxEngines" type="number" min="0" max="20"></div>
-          <small class="hint">0 = 不限制，跑完整个语言池；这是上限，不会凑数。</small>
+          <small class="hint">0 = 跟随搜索强度（Fast 1 / Balanced 3 / Deep 6 / off 不限制）；显式正数覆盖，这是上限，不会凑数。</small>
         </div>
         <div class="row">
           <label class="label" for="multiMinSources">目标成功源数</label>
-          <div class="control"><input id="multiMinSources" type="number" min="1" max="10"></div>
-          <small class="hint">不足时用池外来源补跑；达不到仍返回已有结果。</small>
+          <div class="control"><input id="multiMinSources" type="number" min="0" max="10"></div>
+          <small class="hint">0 = 跟随搜索强度（Deep 2，其余 1）；显式正数覆盖；不足时用池外来源补跑，达不到仍返回已有结果。</small>
         </div>
         <div class="row">
           <label class="label" for="multiMaxResults">Multi 结果上限</label>
           <div class="control"><input id="multiMaxResults" type="number" min="1" max="100"></div>
-          <small class="hint">合并去重后的最大结果数，1–100。</small>
+          <small class="hint">合并去重后的最大结果数，1–100；0 或非法值回退 20。</small>
         </div>
       </section>
 

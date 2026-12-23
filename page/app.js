@@ -44,7 +44,7 @@
     extract:'off',
     maxResults:8,
     multiMaxEngines:0,
-    multiMinSources:1,
+    multiMinSources:0,
     multiMaxResults:20,
     keylessFirst:true,
     searxngUrl:'',
@@ -239,7 +239,7 @@
         if (!next.enabled.length) throw new Error('请至少启用一个聚合来源')
         if (next.cacheMinutes < 0 || next.cacheMinutes > 60 || next.maxResults < 1 || next.maxResults > 20 || next.deepseekMinScore < 0 || next.deepseekMinScore > 3) throw new Error('缓存时间、结果数量或质量分超出允许范围')
         if (!Number.isFinite(next.searchBudgetMs) || next.searchBudgetMs < 0 || next.searchBudgetMs > 120000) throw new Error('搜索总预算必须在 0–120000 毫秒之间')
-        if (next.multiMaxEngines < 0 || next.multiMaxEngines > 20 || next.multiMinSources < 1 || next.multiMinSources > 10 || next.multiMaxResults < 1 || next.multiMaxResults > 100) throw new Error('Multi 并发参数超出允许范围')
+        if (next.multiMaxEngines < 0 || next.multiMaxEngines > 20 || next.multiMinSources < 0 || next.multiMinSources > 10 || next.multiMaxResults < 1 || next.multiMaxResults > 100) throw new Error('Multi 并发参数超出允许范围')
         if (next.deepseekSnippetMax < 0 || next.deepseekSnippetMax > 10000 || next.deepseekSnippetBudget < 0 || next.deepseekSnippetBudget > 100000) throw new Error('DeepSeek 摘要上限或预算超出允许范围')
         if (next.bingMarket && !/^[a-z]{2}-[A-Z]{2}$/.test(next.bingMarket)) throw new Error('Bing 市场应留空或使用 zh-CN / en-US 这类格式')
         if (next.searxngUrl && !/^https?:\/\//i.test(next.searxngUrl)) throw new Error('SearXNG 地址必须以 http:// 或 https:// 开头')

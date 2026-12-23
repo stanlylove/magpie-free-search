@@ -2,6 +2,23 @@
 
 本项目的插件版本、Git 标签和 GitHub Release 使用同一个版本号。每条记录同时标注本次同步的上游 `DDDMUC/dsh-free-search` 版本与提交，便于核对移植范围。
 
+## 0.13.0 — 2026-12-23
+
+上游基线：`DDDMUC/dsh-free-search` `1.4.4`（提交 `117a7f2`）
+
+### 同步结论
+
+- 上游 `1.4.1..1.4.4` 的主要改动：`6081c6c` 将搜索强度与 Multi 预设合并为统一档位、`576cd27` 修复未设置缓存时长时的默认 5 分钟，其余为 DSH 设置页布局、搜索预算秒级编辑、活动记录与可观测性、首次安装检测、提示词构造器拆分、源码拆分及文档/版本更新。
+- 已移植：统一 `SEARCH_TIERS` 档位表（`off` / `fast` / `balanced` / `deep` 共用路由、预算、并发上限与目标源数）；`balanced` 改为多引擎并默认最多 3 个来源；`deep` 默认目标 2 个成功源；`multiMinSources=0` 跟随档位；`multiMaxResults` 规范化（默认 20、范围 1–100）；缓存时长缺省回退 5 分钟，显式 `0` 仍禁用缓存。
+- 设置页与 `page/app.js` 同步新语义：Balanced 标为多引擎，`multiMinSources` 允许 `0` 并说明跟随档位，缓存时长与预算提示同步更新。
+- 未移植（DSH 专用或不适用）：DSH 设置页重排与秒级预算控件、设置 rail、活动记录/搜索追踪、首次安装检测、版本可观测性日志、prompt builder 拆分、源码拆分、issue templates 及 DSH 私有界面。
+- 不新增运行时依赖；离线测试全部使用 mock `fetch`，未调用真实付费供应商。
+
+### 验证
+
+- `node --check index.mjs`、`node --check page/app.js`：通过。
+- `node --test test.mjs`：111 项全部通过，0 失败；新增统一档位纯函数、Balanced 默认并发 3 源、Deep 默认目标 2 源补跑、缓存缺省与显式 0 回归用例。
+
 ## 0.12.0 — 2026-12-21
 
 上游基线：`DDDMUC/dsh-free-search` `1.4.1`（提交 `ed002cb`）

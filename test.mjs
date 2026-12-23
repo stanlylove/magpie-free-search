@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
-import { assessResultQuality, classifyFailure, effectiveSearchBudgetMs, ensurePluginMcp, FreeSearchPlugin, pluginStillEnabled, removePluginMcp } from './index.mjs'
+import { assessResultQuality, classifyFailure, effectiveMaxEngines, effectiveMinSources, effectiveSearchBudgetMs, ensurePluginMcp, FreeSearchPlugin, normalizeMultiMaxResults, pluginStillEnabled, profileWantsMulti, removePluginMcp } from './index.mjs'
 
 const context = () => ({ abort: new AbortController().signal })
 const json = value => new Response(JSON.stringify(value), { status: 200, headers: { 'content-type': 'application/json' } })
@@ -20,7 +20,7 @@ test('Magpie 只声明 settings 面板，不注册独立插件页面', () => {
   assert.match(p.magpie.summary.zh, /21/)
   assert.ok(Buffer.byteLength(p.magpie.summary.zh, 'utf8') <= 300)
   assert.ok(p.magpie.summary.en)
-  assert.equal(p.version, '0.12.0')
+  assert.equal(p.version, '0.13.0')
   assert.equal(p.magpie.panels[0].slot, 'settings')
   assert.equal(p.magpie.panels[0].file, 'page/index.html')
   assert.equal(p.magpie.page, undefined)
@@ -833,9 +833,94 @@ test('搜索强度设置默认 off，并参与设置页保存快照', () => {
   const js=readFileSync(new URL('./page/app.js',import.meta.url),'utf8')
   assert.match(html,/id="searchProfile"/)
   assert.match(html,/value="deep"/)
+  assert.match(html,/Balanced · 多引擎/)
+  assert.match(html,/id="multiMinSources"[^>]*min="0"/)
   assert.match(js,/searchProfile:'off'/)
   assert.match(js,/searchProfile: \$\('searchProfile'\)\.value/)
   assert.match(js,/'mode','searchProfile','safeSearch'/)
+  assert.match(js,/multiMinSources:0/)
+  assert.match(js,/next\.multiMinSources < 0/)
+})
+
+test('统一搜索档位：Fast 单引擎、Balanced / Deep 多引擎与默认目标值', () => {
+  assert.equal(profileWantsMulti('off'), false)
+  assert.equal(profileWantsMulti('fast'), false)
+  assert.equal(profileWantsMulti('balanced'), true)
+  assert.equal(profileWantsMulti('deep'), true)
+
+  assert.equal(effectiveMaxEngines(0, 'off'), 0)
+  assert.equal(effectiveMaxEngines(0, 'fast'), 1)
+  assert.equal(effectiveMaxEngines(0, 'balanced'), 3)
+  assert.equal(effectiveMaxEngines(0, 'deep'), 6)
+  assert.equal(effectiveMaxEngines(2, 'deep'), 2)
+
+  assert.equal(effectiveMinSources(0, 'off'), 1)
+  assert.equal(effectiveMinSources(0, 'fast'), 1)
+  assert.equal(effectiveMinSources(0, 'balanced'), 1)
+  assert.equal(effectiveMinSources(0, 'deep'), 2)
+  assert.equal(effectiveMinSources(4, 'deep'), 4)
+
+  assert.equal(normalizeMultiMaxResults(undefined), 20)
+  assert.equal(normalizeMultiMaxResults(-5), 20)
+  assert.equal(normalizeMultiMaxResults(0), 20)
+  assert.equal(normalizeMultiMaxResults('abc'), 20)
+  assert.equal(normalizeMultiMaxResults(12.9), 12)
+  assert.equal(normalizeMultiMaxResults(999), 100)
+})
+
+test('Balanced 在 Auto 下走多引擎，默认最多并发 3 个来源', async () => {
+  const engines=['npm','github','pypi','hex']
+  const {tool}=await FreeSearchPlugin({}, {enabled:engines,mode:'auto',enPool:engines,searchProfile:'balanced',extraTools:true})
+  let calls=0
+  await withFetch(async url=>{
+    calls++
+    const host=new URL(String(url)).hostname
+    if(host==='registry.npmjs.org')return json(npmData)
+    if(host==='api.github.com')return json({items:[{html_url:'https://github.com/example/balanced',full_name:'example/balanced',description:'repo'}]})
+    if(host==='pypi.org')return json({info:{name:'balanced-item',version:'1.0',summary:'package',package_url:'https://pypi.org/project/balanced-item/'}})
+    if(host==='hex.pm')return json([{name:'hexbalanced',latest_stable_version:'1.0.0',downloads:{all:10},meta:{description:'hex package'}}])
+    throw Error(`unexpected request: ${url}`)
+  },async()=>{
+    const r=JSON.parse(await tool.web_search.execute({query:'balanced tier default selection'},context()))
+    assert.equal(r.mode,'multi')
+    assert.equal(r.engines.length,3)
+    assert.equal(calls,3)
+  })
+})
+
+test('Deep 默认目标 2 个成功源，并从语言池外补跑', async () => {
+  const {tool}=await FreeSearchPlugin({}, {enabled:['npm','github'],mode:'auto',enPool:['npm'],searchProfile:'deep',extraTools:true})
+  let calls=0
+  await withFetch(async url=>{
+    calls++
+    if(new URL(String(url)).hostname==='registry.npmjs.org')return json(npmData)
+    return json({items:[{html_url:'https://github.com/example/deep',full_name:'example/deep',description:'repo'}]})
+  },async()=>{
+    const r=JSON.parse(await tool.web_search.execute({query:'deep tier default target sources'},context()))
+    assert.equal(r.mode,'multi')
+    assert.deepEqual([...r.engines].sort(),['github','npm'])
+    assert.equal(calls,2)
+  })
+})
+
+test('缓存时长缺省回退 5 分钟，显式 0 仍禁用缓存', async () => {
+  const defaults=await FreeSearchPlugin({}, {enabled:['npm'],mode:'npm',cacheMinutes:null,extraTools:true})
+  let defaultCalls=0
+  await withFetch(async()=>{defaultCalls++;return json(npmData)},async()=>{
+    const first=JSON.parse(await defaults.tool.web_search.execute({query:'cache fallback five minutes'},context()))
+    const second=JSON.parse(await defaults.tool.web_search.execute({query:'cache fallback five minutes'},context()))
+    assert.equal(first.cached,false)
+    assert.equal(second.cached,true)
+    assert.equal(defaultCalls,1)
+  })
+
+  const disabled=await FreeSearchPlugin({}, {enabled:['npm'],mode:'npm',cacheMinutes:0,extraTools:true})
+  let disabledCalls=0
+  await withFetch(async()=>{disabledCalls++;return json(npmData)},async()=>{
+    await disabled.tool.web_search.execute({query:'cache zero disables'},context())
+    await disabled.tool.web_search.execute({query:'cache zero disables'},context())
+    assert.equal(disabledCalls,2)
+  })
 })
 
 test('Multi 目标成功源数不足时用池外来源补跑，并限制合并结果数', async () => {

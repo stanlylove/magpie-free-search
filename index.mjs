@@ -93,11 +93,17 @@ function defineExtraSearch({ modes, lookup }) {
 const ZHIPU_ENGINES = ['search_std', 'search_pro', 'search_pro_sogou', 'search_pro_quark']
 const METASO_SCOPES = ['webpage', 'document', 'scholar']
 const SEARCH_PROFILES = ['off', 'fast', 'balanced', 'deep']
-const PROFILE_CEILINGS = { fast: 1, balanced: 3, deep: 6 }
-// 搜索总预算（毫秒，上游 1.3.5）：显式 searchBudgetMs 优先；0 表示跟随档位。
-const PROFILE_BUDGET_MS = { off: 30000, fast: 8000, balanced: 15000, deep: 30000 }
+// 统一搜索档位（上游 1.4.4）：路由、预算、并发上限与目标源数共用一张表。
+const SEARCH_TIERS = {
+  off: { multi: false, budgetMs: 30000, maxEngines: 0, minSources: 1 },
+  fast: { multi: false, budgetMs: 8000, maxEngines: 1, minSources: 1 },
+  balanced: { multi: true, budgetMs: 15000, maxEngines: 3, minSources: 1 },
+  deep: { multi: true, budgetMs: 30000, maxEngines: 6, minSources: 2 },
+}
 const SEARCH_BUDGET_MIN_MS = 1000
 const SEARCH_BUDGET_MAX_MS = 120000
+const MULTI_RESULTS_DEFAULT = 20
+const MULTI_RESULTS_MAX = 100
 const NAMES = {bing:'Bing',ddg:'DuckDuckGo', 'ddg-lite':'DuckDuckGo Lite',searxng:'SearXNG',wikipedia:'Wikipedia',github:'GitHub',hackernews:'Hacker News',npm:'npm',pypi:'PyPI',hex:'Hex.pm',openlibrary:'Open Library',crossref:'Crossref',arxiv:'arXiv',openalex:'OpenAlex',s2:'Semantic Scholar',pubmed:'PubMed',europepmc:'Europe PMC',dblp:'dblp',zenodo:'Zenodo',doaj:'DOAJ',chinaxiv:'ChinaXiv',openaire:'OpenAIRE',scholar:'学术聚合 Scholar',anysearch:'AnySearch',tavily:'Tavily',firecrawl:'Firecrawl',you:'You.com',exa:'Exa',parallel:'Parallel',keenable:'Keenable',brave:'Brave Search',zhipu:'智谱 Web Search',serpbase:'SerpBase',serper:'Serper',serply:'Serply',outcrawl:'Outcrawl',specstream:'SpecStream',tapline:'Tapline',searchapi:'SearchApi',serpapi:'SerpApi', 'deepseek-tools':'DeepSeek 原生搜索',perplexity:'Perplexity',tinyfish:'TinyFish',jina:'Jina Search',baidu:'百度千帆 AI 搜索',doubao:'豆包联网搜索',kimi:'Kimi 联网搜索',aliyun:'阿里云百炼搜索',metaso:'秘塔搜索',yuanbao:'腾讯元宝搜索',webz:'Webz.io 新闻搜索'}
 const KEYED = new Set(['anysearch','tavily','firecrawl','you','exa','parallel','keenable',...KEY_ENGINES])
 const KEY_URLS = {anysearch:'https://www.anysearch.com/',tavily:'https://app.tavily.com/',firecrawl:'https://www.firecrawl.dev/',you:'https://you.com/platform/api-keys',exa:'https://dashboard.exa.ai/api-keys',parallel:'https://platform.parallel.ai/',keenable:'https://keenable.ai/',brave:'https://api-dashboard.search.brave.com',zhipu:'https://bigmodel.cn/apikey/platform',serpbase:'https://serpbase.dev',serper:'https://serper.dev',serply:'https://serply.io',outcrawl:'https://outcrawl.ai',specstream:'https://specstream.ai/signup',tapline:'https://tapline.sh',searchapi:'https://www.searchapi.io/',serpapi:'https://serpapi.com/','deepseek-tools':'https://platform.deepseek.com/api_keys',perplexity:'https://www.perplexity.ai/settings/api',tinyfish:'https://agent.tinyfish.ai/api-keys',jina:'https://jina.ai',baidu:'https://console.bce.baidu.com/qianfan/overview',doubao:'https://console.volcengine.com/search-infinity/web-search',kimi:'https://platform.moonshot.cn/console/api-keys',aliyun:'https://bailian.console.aliyun.com/',metaso:'https://metaso.cn/api',yuanbao:'https://console.cloud.tencent.com/wsapi',webz:'https://app.webz.io/login/signup'}
@@ -119,8 +125,8 @@ const DEFAULTS = {
   extract: 'off',
   maxResults: 8,
   multiMaxEngines: 0,
-  multiMinSources: 1,
-  multiMaxResults: 20,
+  multiMinSources: 0,
+  multiMaxResults: MULTI_RESULTS_DEFAULT,
   keylessFirst: true,
   searxngUrl: '',
   tavilyBaseUrl: '',
@@ -137,7 +143,7 @@ const DEFAULTS = {
   disabledTools: [],
   toolbox: false,
 }
-const UA = 'magpie-free-search-port/0.12.0 (+https://github.com/stanlylove/magpie-free-search)'
+const UA = 'magpie-free-search-port/0.13.0 (+https://github.com/stanlylove/magpie-free-search)'
 const memory = new Map(), cooling = new Map(), documents = new Map()
 // Magpie accepts JSON Schema directly. Avoid Bun's implicit network install of
 // @opencode-ai/plugin when loading an unpacked local folder (20s host deadline).
@@ -176,10 +182,22 @@ const normalizeSearchProfile = value => {
   const profile = String(value ?? '').trim().toLowerCase()
   return SEARCH_PROFILES.includes(profile) ? profile : 'off'
 }
-const effectiveMaxEngines = (configuredMax, profile) => {
+const tierOf = profile => SEARCH_TIERS[normalizeSearchProfile(profile)] ?? SEARCH_TIERS.off
+export const profileWantsMulti = profile => tierOf(profile).multi === true
+export const effectiveMaxEngines = (configuredMax, profile) => {
   const configured = Number(configuredMax)
   if (Number.isFinite(configured) && configured > 0) return Math.floor(configured)
-  return PROFILE_CEILINGS[normalizeSearchProfile(profile)] ?? 0
+  return tierOf(profile).maxEngines
+}
+export const effectiveMinSources = (configuredMin, profile) => {
+  const configured = Number(configuredMin)
+  if (Number.isFinite(configured) && configured > 0) return Math.floor(configured)
+  return tierOf(profile).minSources
+}
+export const normalizeMultiMaxResults = value => {
+  const n = Math.floor(Number(value))
+  if (!Number.isFinite(n) || n < 1) return MULTI_RESULTS_DEFAULT
+  return Math.min(n, MULTI_RESULTS_MAX)
 }
 // 0 / 空 / 非数字 / 负数 = 跟随搜索强度档位；正数夹在 1s..120s 并取整。
 const normalizeSearchBudgetMs = value => {
@@ -190,7 +208,7 @@ const normalizeSearchBudgetMs = value => {
 }
 export const effectiveSearchBudgetMs = (configured, profile) => {
   const ms = normalizeSearchBudgetMs(configured)
-  return ms > 0 ? ms : (PROFILE_BUDGET_MS[normalizeSearchProfile(profile)] ?? PROFILE_BUDGET_MS.off)
+  return ms > 0 ? ms : tierOf(profile).budgetMs
 }
 // 结果质量启发式（上游 1.3.5）：保守判断，只作为可观测信号或可选门控，
 // 不改变引擎自身的解析结果。阈值与上游一致。
@@ -257,13 +275,14 @@ function cfg(options) {
   o.toolbox = o.toolbox === true
   o.maxResults = Math.max(1, Math.min(20, Number(o.maxResults) || 8))
   o.cache = o.cache !== false
-  o.cacheMinutes = Math.max(0, Math.min(60, Number(o.cacheMinutes) || 0))
+  const cacheValue = o.cacheMinutes === null || o.cacheMinutes === undefined || o.cacheMinutes === '' ? 5 : Number(o.cacheMinutes)
+  o.cacheMinutes = Number.isFinite(cacheValue) ? Math.max(0, Math.min(60, Math.floor(cacheValue))) : 5
   o.searchProfile = normalizeSearchProfile(o.searchProfile)
   o.searchBudgetMs = normalizeSearchBudgetMs(o.searchBudgetMs)
   o.qualityGate = o.qualityGate === 'on' || o.qualityGate === true
   o.multiMaxEngines = Math.max(0, Math.min(20, Math.floor(Number(o.multiMaxEngines) || 0)))
-  o.multiMinSources = Math.max(1, Math.min(10, Math.floor(Number(o.multiMinSources) || 1)))
-  o.multiMaxResults = Math.max(1, Math.min(100, Math.floor(Number(o.multiMaxResults) || 20)))
+  o.multiMinSources = Math.max(0, Math.min(10, Math.floor(Number(o.multiMinSources) || 0)))
+  o.multiMaxResults = normalizeMultiMaxResults(o.multiMaxResults)
   o.keylessFirst = o.keylessFirst !== false
   o.extract = o.extract === 'simple' ? 'simple' : 'off'
   o.deepseekMinScore = Math.max(0, Math.min(3, Number(o.deepseekMinScore) || 0))
@@ -1611,7 +1630,7 @@ async function fetchPublicPage(url,o,signal) {
     for(let i=0;i<4;i++) {
       if(blocked(u.href,o))throw Error('Domain blocked')
       await assertPublicHost(u)
-    const r=await fetch(u.href,{signal:ctrl.signal,redirect:'manual',headers:{'User-Agent':'Mozilla/5.0 (compatible; MagpieFreeSearch/0.12.0; +https://github.com/stanlylove/magpie-free-search)'}})
+    const r=await fetch(u.href,{signal:ctrl.signal,redirect:'manual',headers:{'User-Agent':'Mozilla/5.0 (compatible; MagpieFreeSearch/0.13.0; +https://github.com/stanlylove/magpie-free-search)'}})
       if(r.status>=300&&r.status<400) { const location=r.headers.get('location');if(!location)throw Error('Redirect without Location');u=safeUrl(new URL(location,u).href);continue }
       if(!r.ok)throw Object.assign(Error(`HTTP ${r.status}${retryAfterHint(r)}`),{status:r.status,retryAfter:r.headers.get('retry-after')||''})
       if(Number(r.headers.get('content-length')||0)>1000000)throw Error('Page too large')
@@ -1645,7 +1664,7 @@ async function fetchOaText(url, o, signal) {
     for (let i = 0; i < 4; i += 1) {
       if (blocked(u.href, o)) throw Error('Domain blocked')
       await assertPublicHost(u)
-    const r = await fetch(u.href, { signal: ctrl.signal, redirect: 'manual', headers: { 'User-Agent': `Mozilla/5.0 (compatible; MagpieFreeSearch/0.12.0; +https://github.com/stanlylove/magpie-free-search)`, accept: 'text/html,application/xhtml+xml,application/xml,text/plain;q=0.8,*/*;q=0.5' } })
+    const r = await fetch(u.href, { signal: ctrl.signal, redirect: 'manual', headers: { 'User-Agent': `Mozilla/5.0 (compatible; MagpieFreeSearch/0.13.0; +https://github.com/stanlylove/magpie-free-search)`, accept: 'text/html,application/xhtml+xml,application/xml,text/plain;q=0.8,*/*;q=0.5' } })
       if (r.status >= 300 && r.status < 400) {
         const location = r.headers.get('location')
         if (!location) throw Error('Redirect without Location')
@@ -2002,16 +2021,17 @@ async function search(q,o,signal,{engine,timeRange,multi=false,strict=false}={})
   const configuredMode=String(o.mode ?? '').trim()
   const routeProfile=engine||multi?'off':normalizeSearchProfile(o.searchProfile)
   const profileApplies=routeProfile!=='off'&&(configuredMode===''||configuredMode==='auto'||configuredMode==='multi')
-  const primary=engine||(profileApplies?(routeProfile==='deep'?'multi':'auto'):(configuredMode||'auto'))
+  const effectiveProfile=profileApplies?routeProfile:'off'
+  const primary=engine||(profileApplies?(profileWantsMulti(routeProfile)?'multi':'auto'):(configuredMode||'auto'))
   if(multi || primary==='multi') {
     const availableSet=new Set(available)
     const pool=(isZh(q)?o.zhPool:o.enPool).filter(e=>availableSet.has(e))
-    const maxEngines=effectiveMaxEngines(o.multiMaxEngines,profileApplies?routeProfile:'off')
+    const maxEngines=effectiveMaxEngines(o.multiMaxEngines,effectiveProfile)
     const chosen=[...(pool.length?pool:available).slice(0,maxEngines>0?maxEngines:undefined)]
     const settled=await Promise.allSettled(chosen.map(e=>one(e,q,runOptions,budget.signal,timeRange)))
     const ok=settled.filter(x=>x.status==='fulfilled').map(x=>x.value.results)
     settled.forEach((x,i)=>{attempted.push(chosen[i]);if(x.status==='rejected')failures.push(`${chosen[i]}: ${x.reason.message}`)})
-    const target=Math.max(1,Number(o.multiMinSources)||1)
+    const target=Math.max(1,Math.floor(effectiveMinSources(o.multiMinSources,effectiveProfile)||1))
     const chosenSet=new Set(chosen)
     if(ok.length<target)for(const e of available){
       if(ok.length>=target)break
