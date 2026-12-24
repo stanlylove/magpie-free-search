@@ -20,7 +20,7 @@ test('Magpie 只声明 settings 面板，不注册独立插件页面', () => {
   assert.match(p.magpie.summary.zh, /21/)
   assert.ok(Buffer.byteLength(p.magpie.summary.zh, 'utf8') <= 300)
   assert.ok(p.magpie.summary.en)
-  assert.equal(p.version, '0.14.0')
+  assert.equal(p.version, '0.14.1')
   assert.equal(p.magpie.panels[0].slot, 'settings')
   assert.equal(p.magpie.panels[0].file, 'page/index.html')
   assert.equal(p.magpie.page, undefined)
@@ -1661,5 +1661,179 @@ test('结果质量门控默认关闭；开启后跳过低质引擎继续回退',
     assert.ok(r.meta.fallbackChain.includes('github'))
     assert.equal(r.meta.quality.level, 'high')
     assert.equal(r.meta.degraded, true)
+  })
+})
+
+test('设置页空缓存时长保持留空默认，结果上限提示与保存校验一致', () => {
+  const html = readFileSync(new URL('./page/index.html', import.meta.url), 'utf8')
+  const js = readFileSync(new URL('./page/app.js', import.meta.url), 'utf8')
+  assert.match(js, /next\.cacheMinutes = cacheMinutesValue === '' \? '' : Number\(cacheMinutesValue\)/)
+  assert.match(js, /next\.cacheMinutes !== '' && \(!Number\.isFinite\(next\.cacheMinutes\)/)
+  assert.match(js, /error\?\.message \|\| String\(error\)/)
+  assert.doesNotMatch(html, /0 或非法值回退 20/)
+  assert.match(html, /合并去重后的最大结果数，1–100。/)
+})
+
+test('无 article/main 页面正文抽取不抛错并剔除导航与页脚', async () => {
+  const page = '<html><body><nav class="navbar">NAV_ONLY_TEXT</nav><section><h1>Garden guide</h1><p>'
+    + 'Garden content sentence for extraction. '.repeat(30)
+    + '</p></section><footer>FOOTER_ONLY_TEXT</footer></body></html>'
+  const { tool } = await FreeSearchPlugin({}, { enabled:['npm'], mode:'npm', extraTools:true, extract:'simple' })
+  await withFetch(async () => new Response(page, { headers:{ 'content-type':'text/html' } }), async () => {
+    const r = JSON.parse(await tool.web_fetch.execute({ url:'https://93.184.216.34/no-main' }, context()))
+    assert.match(r.content, /Garden content sentence/)
+    assert.ok(!r.content.includes('NAV_ONLY_TEXT'))
+    assert.ok(!r.content.includes('FOOTER_ONLY_TEXT'))
+  })
+})
+
+test('application/xhtml+xml 页面可以正常抓取', async () => {
+  const { tool } = await FreeSearchPlugin({}, { enabled:['npm'], mode:'npm', extraTools:true })
+  const body = '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>XHTML_UNIQUE_CONTENT is readable.</p></body></html>'
+  await withFetch(async () => new Response(body, { headers:{ 'content-type':'application/xhtml+xml; charset=utf-8' } }), async () => {
+    const r = JSON.parse(await tool.web_fetch.execute({ url:'https://93.184.216.34/xhtml' }, context()))
+    assert.match(r.content, /XHTML_UNIQUE_CONTENT/)
+  })
+})
+
+test('Bing year 映射 ez4，工具 schema 限制时间枚举，原生无效值被忽略', async () => {
+  const hooks = await FreeSearchPlugin({}, { enabled:['bing'], mode:'bing', extraTools:true, cache:false })
+  const html = '<li class="b_algo"><h2><a href="https://example.com/bing-year">Year result</a></h2><p>year snippet</p></li>'
+  let requested = ''
+  await withFetch(async url => { requested = String(url); return new Response(html, { headers:{ 'content-type':'text/html' } }) }, async () => {
+    const r = JSON.parse(await hooks.tool.web_search.execute({ query:'bing year mapping', timeRange:'year' }, context()))
+    assert.equal(r.results[0].url, 'https://example.com/bing-year')
+  })
+  assert.equal(new URL(requested).searchParams.get('filters'), 'ex1:"ez4"')
+  for (const id of ['web_search', 'advanced_search', 'multi_search'])
+    assert.deepEqual(hooks.tool[id].args.properties.timeRange.enum, ['day', 'week', 'month', 'year'])
+  assert.throws(() => hooks.tool.web_search.execute({ query:'bad time range', timeRange:'decade' }, context()), /Invalid argument: timeRange/)
+  requested = ''
+  await withFetch(async url => { requested = String(url); return new Response(html, { headers:{ 'content-type':'text/html' } }) }, async () => {
+    await hooks.search.bing.execute({ query:'native invalid range', count:1, key:'', timeRange:'decade' }, context())
+  })
+  assert.equal(new URL(requested).searchParams.get('filters'), null)
+})
+
+test('失败冷却保留原失败类别，避免退化为 unknown', async () => {
+  const hooks = await FreeSearchPlugin({}, { enabled:[], keylessFirst:false })
+  let calls = 0
+  await withFetch(async () => { calls++; return new Response('unauthorized', { status:401 }) }, async () => {
+    let first
+    try { await hooks.search.you.execute({ query:'cooling auth test 14', count:1, key:'' }, context()) } catch (error) { first = error }
+    assert.match(first.message, /HTTP 401/)
+    assert.equal(classifyFailure(first), 'auth')
+    let second
+    try { await hooks.search.you.execute({ query:'cooling auth test 14', count:1, key:'' }, context()) } catch (error) { second = error }
+    assert.match(second.message, /cooling down/)
+    assert.equal(classifyFailure(second), 'auth')
+    assert.equal(calls, 1)
+  })
+})
+
+test('cache_search 尊重当前缓存开关和时长，并清理过期搜索摘要', async () => {
+  const keyword = 'cachepolicyuniquequery'
+  const npmResult = { objects:[{ package:{ name:keyword, version:'1.0.0', description:keyword, links:{ npm:'https://www.npmjs.com/package/' + keyword } } }] }
+  const writer = await FreeSearchPlugin({}, { enabled:['npm'], mode:'npm', extraTools:true, cache:true, cacheMinutes:5 })
+  await withFetch(async () => json(npmResult), async () => {
+    const r = JSON.parse(await writer.tool.platform_search.execute({ query:keyword + ' probe', platform:'npm' }, context()))
+    assert.match(r.results[0].title, new RegExp(keyword))
+  })
+  for (const options of [{ cache:false }, { cache:true, cacheMinutes:0 }]) {
+    const reader = await FreeSearchPlugin({}, { enabled:['npm'], mode:'npm', extraTools:true, ...options })
+    await withFetch(async () => { throw Error('network must not be called') }, async () => {
+      const cached = JSON.parse(await reader.tool.cache_search.execute({ query:keyword }, context()))
+      assert.deepEqual(cached.results, [])
+    })
+  }
+})
+
+test('removePluginMcp 在缺少 mcp 数组时仍清理 pluginsOffered，ensurePluginMcp 补充缺失标记', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'magpie-free-search-mcp-edge-'))
+  try {
+    writeFileSync(join(dir, 'gateway.json'), JSON.stringify({ addr:'127.0.0.1:3425' }))
+    writeFileSync(join(dir, 'library.json'), JSON.stringify({ pluginsOffered:['magpie-free-search-port'], other:'kept' }))
+    assert.equal(removePluginMcp({ configDir:dir }).status, 'removed')
+    let library = JSON.parse(readFileSync(join(dir, 'library.json'), 'utf8'))
+    assert.equal(library.mcp, undefined)
+    assert.equal(library.other, 'kept')
+    assert.deepEqual(library.pluginsOffered, [])
+
+    writeFileSync(join(dir, 'library.json'), JSON.stringify({
+      mcp:[{ name:'magpie-free-search-port', transport:'http', url:'http://127.0.0.1:3425/mcp/magpie/tools/magpie-free-search-port', plugin:'magpie-free-search-port' }],
+    }))
+    assert.equal(ensurePluginMcp({ configDir:dir }).status, 'updated')
+    library = JSON.parse(readFileSync(join(dir, 'library.json'), 'utf8'))
+    assert.deepEqual(library.pluginsOffered, ['magpie-free-search-port'])
+    assert.equal(ensurePluginMcp({ configDir:dir }).status, 'present')
+  } finally {
+    rmSync(dir, { recursive:true, force:true })
+  }
+})
+
+test('maxResults 小数向下取整，结果数不超过配置', async () => {
+  const { tool } = await FreeSearchPlugin({}, { enabled:['npm'], mode:'npm', extraTools:true, maxResults:2.9 })
+  const items = ['alpha', 'beta', 'gamma', 'delta'].map((name, i) => ({ package:{ name:name + 'maxround', version:'1.0.' + i, description:'desc', links:{ npm:'https://www.npmjs.com/package/' + name + 'maxround' } } }))
+  await withFetch(async () => json({ objects:items }), async () => {
+    const r = JSON.parse(await tool.platform_search.execute({ query:'max results rounding', platform:'npm' }, context()))
+    assert.equal(r.results.length, 2)
+  })
+})
+
+test('天气工具解析地理编码与预报，视频工具解析 Bing 并回退 DDG', async () => {
+  const { tool } = await FreeSearchPlugin({}, { enabled:['npm'], mode:'npm', extraTools:true })
+  await withFetch(async url => {
+    if (String(url).startsWith('https://geocoding-api.open-meteo.com/'))
+      return json({ results:[{ name:'Hong Kong', country:'Hong Kong', latitude:22.3, longitude:114.2 }] })
+    if (String(url).startsWith('https://api.open-meteo.com/'))
+      return json({ timezone:'Asia/Hong_Kong', current:{ temperature_2m:24 }, daily:{ time:['2026-12-24', '2026-12-25'] } })
+    throw Error('unexpected weather URL: ' + url)
+  }, async () => {
+    const r = JSON.parse(await tool.weather.execute({ city:'Hong Kong', days:2 }, context()))
+    assert.equal(r.location, 'Hong Kong, Hong Kong')
+    assert.equal(r.source, 'Open-Meteo')
+    assert.equal(r.timezone, 'Asia/Hong_Kong')
+    assert.equal(r.daily.time.length, 2)
+  })
+  const bingVideo = '<div vrhm="{&quot;murl&quot;:&quot;https://example.com/bing-video&quot;,&quot;vt&quot;:&quot;Bing video&quot;,&quot;du&quot;:&quot;1:00&quot;,&quot;vd&quot;:&quot;desc&quot;}"></div>'
+  await withFetch(async url => {
+    if (String(url).includes('bing.com/videos/asyncv2')) return new Response(bingVideo, { headers:{ 'content-type':'text/html' } })
+    throw Error('unexpected video URL: ' + url)
+  }, async () => {
+    const r = JSON.parse(await tool.video_search.execute({ query:'bing video test' }, context()))
+    assert.equal(r.engine, 'bing-videos')
+    assert.equal(r.results[0].url, 'https://example.com/bing-video')
+    assert.equal(r.results[0].title, 'Bing video')
+  })
+  await withFetch(async url => {
+    if (String(url).includes('duckduckgo.com/v.js'))
+      return new Response('vqd123({"results":[{"content":"https://example.com/ddg-video","title":"DDG video","uploader":"Uploader","duration":"2:00"}]})', { headers:{ 'content-type':'application/json' } })
+    if (String(url).includes('duckduckgo.com/?')) return new Response('<html>vqd="123-456"</html>', { headers:{ 'content-type':'text/html' } })
+    throw Error('unexpected ddg URL: ' + url)
+  }, async () => {
+    const r = JSON.parse(await tool.video_search.execute({ query:'ddg video test', source:'ddg' }, context()))
+    assert.equal(r.engine, 'ddg-videos')
+    assert.equal(r.results[0].url, 'https://example.com/ddg-video')
+    assert.match(r.results[0].snippet, /Uploader/)
+  })
+})
+
+test('free_search_test 汇总各已启用来源的成败诊断', async () => {
+  const { tool } = await FreeSearchPlugin({}, { enabled:['npm', 'pypi'], mode:'multi', extraTools:true, cache:false })
+  let pypiCalls = 0
+  await withFetch(async url => {
+    if (String(url).includes('registry.npmjs.org')) return json(npmData)
+    if (String(url).includes('pypi.org')) { pypiCalls++; return new Response('service unavailable', { status:503 }) }
+    throw Error('unexpected diagnose URL: ' + url)
+  }, async () => {
+    const r = JSON.parse(await tool.free_search_test.execute({ query:'diagnose test 14' }, context()))
+    assert.equal(r.diagnostics.length, 2)
+    const npm = r.diagnostics.find(x => x.engine === 'npm')
+    const pypi = r.diagnostics.find(x => x.engine === 'pypi')
+    assert.equal(npm.status, 'ok')
+    assert.match(npm.detail, /1 results/)
+    assert.equal(pypi.status, 'failed')
+    assert.match(pypi.detail, /HTTP 503/)
+    assert.equal(pypiCalls, 2)
   })
 })

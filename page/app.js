@@ -189,16 +189,17 @@
     const render = value => {
       for (const id of ['mode','searchProfile','safeSearch','cacheMinutes','maxResults','searchBudgetMs','bingMarket','multiMaxEngines','multiMinSources','multiMaxResults','deepseekSnippetMax','deepseekSnippetBudget','deepseekMinScore','searxngUrl','tavilyBaseUrl','perplexityBaseUrl','perplexityModel','deepseekBaseUrl','zhipuSearchEngine','metasoScope','yuanbaoMode','yuanbaoSite']) $(id).value = value[id] ?? ''
       if (!['off','fast','balanced','deep'].includes($('searchProfile').value)) $('searchProfile').value = 'off'
-      for (const id of ['zhPool','enPool','fallback','blockedDomains']) $(id).value = (value[id] || []).join(', ')
+      const list = id => Array.isArray(value[id]) ? value[id] : defaults[id]
+      for (const id of ['zhPool','enPool','fallback','blockedDomains']) $(id).value = list(id).join(', ')
       $('cache').checked = value.cache !== false
       $('extract').checked = value.extract === 'simple'
       $('qualityGate').checked = value.qualityGate === 'on' || value.qualityGate === true
       $('keylessFirst').checked = value.keylessFirst !== false
       $('extraTools').checked = value.extraTools === true
       $('toolbox').checked = value.toolbox === true
-      $('engines').querySelectorAll('input').forEach(el => el.checked = (value.enabled || []).includes(el.value))
-      $('fallbackOn').querySelectorAll('input').forEach(el => el.checked = (value.fallbackOn || defaults.fallbackOn).includes(el.value))
-      const disabled = new Set(value.disabledTools || [])
+      $('engines').querySelectorAll('input').forEach(el => el.checked = (Array.isArray(value.enabled) ? value.enabled : defaults.enabled).includes(el.value))
+      $('fallbackOn').querySelectorAll('input').forEach(el => el.checked = (Array.isArray(value.fallbackOn) ? value.fallbackOn : defaults.fallbackOn).includes(el.value))
+      const disabled = new Set(Array.isArray(value.disabledTools) ? value.disabledTools : defaults.disabledTools)
       $('tools').querySelectorAll('input').forEach(el => el.checked = !disabled.has(el.value))
     }
     render(o)
@@ -224,7 +225,9 @@
       try {
         const next = { ...o }
         for (const id of ['mode','searchProfile','safeSearch','bingMarket','searxngUrl','tavilyBaseUrl','perplexityBaseUrl','perplexityModel','deepseekBaseUrl','zhipuSearchEngine','metasoScope','yuanbaoSite']) next[id] = $(id).value.trim()
-        for (const id of ['cacheMinutes','maxResults','searchBudgetMs','multiMaxEngines','multiMinSources','multiMaxResults','deepseekSnippetMax','deepseekSnippetBudget','deepseekMinScore']) next[id] = Number($(id).value)
+        const cacheMinutesValue = $('cacheMinutes').value.trim()
+        next.cacheMinutes = cacheMinutesValue === '' ? '' : Number(cacheMinutesValue)
+        for (const id of ['maxResults','searchBudgetMs','multiMaxEngines','multiMinSources','multiMaxResults','deepseekSnippetMax','deepseekSnippetBudget','deepseekMinScore']) next[id] = Number($(id).value)
         next.yuanbaoMode = Number($('yuanbaoMode').value)
         for (const id of ['zhPool','enPool','fallback','blockedDomains']) next[id] = split($(id).value)
         next.cache = $('cache').checked
@@ -237,7 +240,7 @@
         next.fallbackOn = [...$('fallbackOn').querySelectorAll('input:checked')].map(x=>x.value)
         next.disabledTools = [...$('tools').querySelectorAll('input:not(:checked)')].map(x=>x.value)
         if (!next.enabled.length) throw new Error('请至少启用一个聚合来源')
-        if (next.cacheMinutes < 0 || next.cacheMinutes > 60 || next.maxResults < 1 || next.maxResults > 20 || next.deepseekMinScore < 0 || next.deepseekMinScore > 3) throw new Error('缓存时间、结果数量或质量分超出允许范围')
+        if ((next.cacheMinutes !== '' && (!Number.isFinite(next.cacheMinutes) || next.cacheMinutes < 0 || next.cacheMinutes > 60)) || next.maxResults < 1 || next.maxResults > 20 || next.deepseekMinScore < 0 || next.deepseekMinScore > 3) throw new Error('缓存时间、结果数量或质量分超出允许范围')
         if (!Number.isFinite(next.searchBudgetMs) || next.searchBudgetMs < 0 || next.searchBudgetMs > 120000) throw new Error('搜索总预算必须在 0–120000 毫秒之间')
         if (next.multiMaxEngines < 0 || next.multiMaxEngines > 20 || next.multiMinSources < 0 || next.multiMinSources > 10 || next.multiMaxResults < 1 || next.multiMaxResults > 100) throw new Error('Multi 并发参数超出允许范围')
         if (next.deepseekSnippetMax < 0 || next.deepseekSnippetMax > 10000 || next.deepseekSnippetBudget < 0 || next.deepseekSnippetBudget > 100000) throw new Error('DeepSeek 摘要上限或预算超出允许范围')
@@ -260,10 +263,11 @@
           if (!['http:','https:'].includes(endpoint.protocol) || endpoint.username || endpoint.password) throw new Error('DeepSeek 端点必须是无凭据的 http(s) 地址')
         }
         await magpie.options.set(next)
+        Object.assign(o, next)
         cleanSnapshot = snapshot()
         refreshDirty()
         status('已保存。请在插件列表中关闭并重新开启此插件，使工具读取新配置；启用扩展工具时会自动检查并补回本插件的 MCP 服务。', 'success')
-      } catch (error) { status('保存失败：' + error.message, 'error') }
+      } catch (error) { status('保存失败：' + (error?.message || String(error)), 'error') }
       finally {
         $('save').disabled = false
         $('reset').disabled = false
@@ -271,7 +275,7 @@
       }
     }
   } catch (error) {
-    status('无法加载 Magpie 设置桥接：' + error.message, 'error')
+    status('无法加载 Magpie 设置桥接：' + (error?.message || String(error)), 'error')
     for (const id of ['engines', 'fallbackOn', 'tools', 'keyed']) {
       const el = $(id)
       if (el && !el.childElementCount) el.innerHTML = '<span class="hint">设置桥接不可用，无法加载此区域。</span>'

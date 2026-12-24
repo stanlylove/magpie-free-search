@@ -93,6 +93,8 @@ function defineExtraSearch({ modes, lookup }) {
 const ZHIPU_ENGINES = ['search_std', 'search_pro', 'search_pro_sogou', 'search_pro_quark']
 const METASO_SCOPES = ['webpage', 'document', 'scholar']
 const SEARCH_PROFILES = ['off', 'fast', 'balanced', 'deep']
+const TIME_RANGES = ['day', 'week', 'month', 'year']
+const normalizeTimeRange = value => TIME_RANGES.includes(value) ? value : ''
 // 统一搜索档位（上游 1.4.4）：路由、预算、并发上限与目标源数共用一张表。
 const SEARCH_TIERS = {
   off: { multi: false, budgetMs: 30000, maxEngines: 0, minSources: 1 },
@@ -141,9 +143,10 @@ const DEFAULTS = {
   deepseekSnippetBudget: 0,
   deepseekMinScore: 0,
   disabledTools: [],
+  extraTools: false,
   toolbox: false,
 }
-const UA = 'magpie-free-search-port/0.14.0 (+https://github.com/stanlylove/magpie-free-search)'
+const UA = 'magpie-free-search-port/0.14.1 (+https://github.com/stanlylove/magpie-free-search)'
 const memory = new Map(), cooling = new Map(), documents = new Map()
 // Magpie accepts JSON Schema directly. Avoid Bun's implicit network install of
 // @opencode-ai/plugin when loading an unpacked local folder (20s host deadline).
@@ -273,7 +276,8 @@ function cfg(options) {
   o.fallbackOn = Array.isArray(o.fallbackOn) ? [...new Set(o.fallbackOn.filter(x => FAILURE_CLASSES.includes(x)))] : [...DEFAULTS.fallbackOn]
   o.disabledTools = Array.isArray(o.disabledTools) ? [...new Set(o.disabledTools.filter(x => TOOL_IDS.includes(x)))] : []
   o.toolbox = o.toolbox === true
-  o.maxResults = Math.max(1, Math.min(20, Number(o.maxResults) || 8))
+  o.extraTools = o.extraTools === true
+  o.maxResults = Math.max(1, Math.min(20, Math.floor(Number(o.maxResults) || 8)))
   o.cache = o.cache !== false
   const cacheValue = o.cacheMinutes === null || o.cacheMinutes === undefined || o.cacheMinutes === '' ? 5 : Number(o.cacheMinutes)
   o.cacheMinutes = Number.isFinite(cacheValue) ? Math.max(0, Math.min(60, Math.floor(cacheValue))) : 5
@@ -307,6 +311,7 @@ const FAILURE_BOT = /anti-bot|captcha|unusual traffic|robot check|bot wall|bot-w
 const FAILURE_TRANSIENT = /\b429\b|rate limit|too many requests|overloaded|slow down|http 5\d\d|timeout|timed out|aborted|abort|fetch failed|econn|network|socket/
 const FAILURE_RESPONSE = /invalid json|unexpected|parse|empty response|no results|returned 0 results|schema|missing .*field|malformed/
 export function classifyFailure(error) {
+  if (error && typeof error === 'object' && FAILURE_CLASSES.includes(error.failureClass)) return error.failureClass
   const message = error instanceof Error ? error.message : String(error)
   const m = message.toLowerCase()
   // Tavily reports a spent plan as HTTP 432 ("This request exceeds your plan's
@@ -378,7 +383,11 @@ async function readLimited(response,limit) {
   const reader=response.body.getReader(),decoder=new TextDecoder(),chunks=[]
   let count=0
   try { for(;;){const {done,value}=await reader.read();if(done)break;count+=value.byteLength;if(count>limit){await reader.cancel();throw Error('Response too large')}chunks.push(decoder.decode(value,{stream:true}))}chunks.push(decoder.decode());return chunks.join('') }
+  catch(error) { try { await reader.cancel() } catch {} throw error }
   finally {reader.releaseLock()}
+}
+async function discardResponse(response) {
+  try { await response?.body?.cancel?.() } catch {}
 }
 function safeUrl(raw) {
   const u = new URL(raw)
@@ -774,7 +783,7 @@ function extractMainHtml(html) {
     if (bodySize < EXTRACT_MIN_CHARS) return null
     extractPrune(root, bodySize)
     const best = extractLargest(body, EXTRACT_MAIN_TAGS)
-    const chosen = best !== undefined && best.size >= EXTRACT_MIN_CHARS && best.size >= bodySize * 0.5 ? best.node : body
+    const chosen = best !== null && best.size >= EXTRACT_MIN_CHARS && best.size >= bodySize * 0.5 ? best.node : body
     const output = extractSerialize(chosen)
     return extractPlain(output).length >= EXTRACT_MIN_CHARS ? output : null
   } catch {
@@ -786,23 +795,31 @@ function retryAfterHint(res) {
   return value?` retry-after: ${/^\d+$/.test(value)?`${value}s`:value}`:''
 }
 async function request(url, signal, { json = false, timeout = 10000, headers = {}, redirect = 'follow' } = {}) {
-  const ctrl = new AbortController(); const timer = setTimeout(() => ctrl.abort(), timeout)
-  const abort = () => ctrl.abort(); signal?.addEventListener('abort', abort, { once:true })
-  if(signal?.aborted)ctrl.abort()
+  const ctrl = new AbortController(); const timer = setTimeout(() => ctrl.abort(Error(`Request timed out after ${timeout}ms`)), timeout)
+  const abort = () => ctrl.abort(signal?.reason); signal?.addEventListener('abort', abort, { once:true })
+  if(signal?.aborted)ctrl.abort(signal.reason)
   try {
     const res = await fetch(url, { signal: ctrl.signal, redirect, headers: { 'User-Agent':UA, ...headers } })
-    if (!res.ok) throw Object.assign(Error(`HTTP ${res.status}${retryAfterHint(res)}`),{status:res.status,retryAfter:res.headers.get('retry-after')||''})
+    if (!res.ok) {
+      const error = Object.assign(Error(`HTTP ${res.status}${retryAfterHint(res)}`),{status:res.status,retryAfter:res.headers.get('retry-after')||''})
+      await discardResponse(res)
+      throw error
+    }
     const data = await readLimited(res,2_000_000)
     return json ? JSON.parse(data) : data
   } finally { clearTimeout(timer); signal?.removeEventListener('abort', abort) }
 }
 async function postJson(url, body, signal, headers = {}, timeout = 12000) {
-  const ctrl = new AbortController(); const timer = setTimeout(() => ctrl.abort(), timeout)
-  const abort = () => ctrl.abort(); signal?.addEventListener('abort', abort, { once: true })
-  if(signal?.aborted)ctrl.abort()
+  const ctrl = new AbortController(); const timer = setTimeout(() => ctrl.abort(Error(`Request timed out after ${timeout}ms`)), timeout)
+  const abort = () => ctrl.abort(signal?.reason); signal?.addEventListener('abort', abort, { once: true })
+  if(signal?.aborted)ctrl.abort(signal.reason)
   try {
     const res = await fetch(url, { method:'POST', redirect:'error', signal:ctrl.signal, headers:{ 'content-type':'application/json', accept:'application/json, text/event-stream', 'User-Agent':UA, ...headers }, body:JSON.stringify(body) })
-    if (!res.ok) throw Object.assign(Error(`HTTP ${res.status}${retryAfterHint(res)}`),{status:res.status,retryAfter:res.headers.get('retry-after')||''})
+    if (!res.ok) {
+      const error = Object.assign(Error(`HTTP ${res.status}${retryAfterHint(res)}`),{status:res.status,retryAfter:res.headers.get('retry-after')||''})
+      await discardResponse(res)
+      throw error
+    }
     const raw = await readLimited(res,2_000_000)
     try { return JSON.parse(raw) } catch {
       for (const line of raw.split(/\r?\n/)) if (line.startsWith('data:')) { try { const v=JSON.parse(line.slice(5).trim()); if(v.result || v.error) return v } catch {} }
@@ -860,6 +877,7 @@ function clean(items, o, engine) {
 const qualitySuffix = x => { const parts=[]; if(Number.isFinite(x?.score))parts.push(`score ${Math.round(x.score*100)/100}`); if(Number.isFinite(x?.authority))parts.push(`authority ${x.authority}`); if(Array.isArray(x?.authors)&&x.authors.length){const shown=x.authors.slice(0,3).join(', ');parts.push(x.authors.length>3?`${shown} +${x.authors.length-3}`:shown)}; if(x?.venue)parts.push(x.venue); if(Number.isFinite(x?.citations))parts.push(`cited ${x.citations}`); if(x?.doi)parts.push(`doi:${x.doi}`); if(x?.oaUrl)parts.push(`OA: ${x.oaUrl}`); return parts.length?` [${parts.join(' · ')}]`:'' }
 const parseHtml = (html, re) => [...html.matchAll(re)].map(m => ({ url: m[1]?.replace(/&amp;/g,'&'), title:text(m[2]), snippet:text(m[3] || '') }))
 const RANGE_DAYS = {day:1,week:7,month:30,year:365}
+const BING_TIME_FILTER = { day:'ez1', week:'ez2', month:'ez3', year:'ez4' }
 const keyDays = timeRange => RANGE_DAYS[timeRange]
 const withinTimeWindow = (value, timeRange) => {
   const days=keyDays(timeRange)
@@ -1167,17 +1185,20 @@ function rankScholarRows(rows) {
 }
 const scholarCooling = new Map()
 async function runScholar(q, o, signal, timeRange) {
+  if (signal?.aborted) throw Error('Search cancelled')
   const sources = scholarSourcesFor(q)
   const failures = []
   const settled = await Promise.allSettled(sources.map(async source => {
     const until = scholarCooling.get(source) || 0
     if (until > Date.now()) throw Error(`cooling down ${Math.ceil((until - Date.now()) / 1000)}s`)
+    if (until) scholarCooling.delete(source)
     const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), 15000), relay = () => ctrl.abort()
     signal?.addEventListener('abort', relay, { once: true })
     if (signal?.aborted) ctrl.abort()
     try { return { source, rows: await run(source, q, o, ctrl.signal, timeRange) } }
     finally { clearTimeout(timer); signal?.removeEventListener('abort', relay) }
   }))
+  if (signal?.aborted) throw Error('Search cancelled')
   const groups = []
   settled.forEach((result, index) => {
     const source = sources[index]
@@ -1198,7 +1219,7 @@ async function runScholar(q, o, signal, timeRange) {
 async function run(engine, q, o, signal, timeRange, key = '') {
   const e = encodeURIComponent(q)
   if (engine === 'bing') {
-    const u = new URL('https://www.bing.com/search'); u.searchParams.set('q',q); u.searchParams.set('count','12'); if(o.safeSearch !== 'off') u.searchParams.set('adlt', o.safeSearch === 'strict' ? 'strict' : 'moderate'); if(timeRange) u.searchParams.set('filters', `ex1:"ez${timeRange === 'day' ? '1' : timeRange === 'week' ? '2' : '3'}"`)
+    const u = new URL('https://www.bing.com/search'); u.searchParams.set('q',q); u.searchParams.set('count','12'); if(o.safeSearch !== 'off') u.searchParams.set('adlt', o.safeSearch === 'strict' ? 'strict' : 'moderate'); const bingFilter=BING_TIME_FILTER[timeRange]; if(bingFilter) u.searchParams.set('filters', `ex1:"${bingFilter}"`)
     if(o.bingMarket)u.searchParams.set('mkt',o.bingMarket)
     const h = await request(u.href,signal,o.bingMarket?{headers:{'Accept-Language':o.bingMarket}}:{}); return parseHtml(h,/<li class="b_algo"[\s\S]*?<h2[^>]*><a[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>[\s\S]*?(?:<p[^>]*>([\s\S]*?)<\/p>|<\/li>)/gi).map(x=>({...x,url:directBingUrl(x.url)}))
   }
@@ -1370,14 +1391,14 @@ async function run(engine, q, o, signal, timeRange, key = '') {
     if(key){const d=await postJson('https://api.exa.ai/search',{query:q,type:'auto',numResults:o.maxResults,contents:{highlights:{highlightsPerUrl:1}}},signal,{authorization:`Bearer ${key}`});return(d.results||[]).map(x=>({url:x.url,title:x.title,snippet:x.highlights?.[0]||x.text||'',date:x.publishedDate}))}
     const d=await postJson('https://mcp.exa.ai/mcp',{jsonrpc:'2.0',id:Date.now(),method:'tools/call',params:{name:'web_search_exa',arguments:{query:q,numResults:Math.min(Number(o.maxResults)||8,10)}}},signal)
     if(d.error || d.result?.isError) throw Error(`Exa MCP: ${d.error?.message||'tool error'}`)
-    const content=(d.result?.content||[]).filter(x=>x.type==='text').map(x=>x.text).join('\n')
+    const content=(d.result?.content||[]).filter(x=>x.type==='text').map(x=>x.text).join('\n').replace(/\r\n?/g,'\n')
     const rows=content.split(/\n(?=Title:)/).map(block=>({title:block.match(/^Title: (.+)$/m)?.[1],url:block.match(/^URL: (\S+)$/m)?.[1],snippet:block.split(/^Highlights:$/m)[1]?.trim(),date:block.match(/^Published: (\d{4}-\d{2}-\d{2}[^\n]*)/m)?.[1]}))
     return timeRange?rows.filter(x=>withinTimeWindow(x.date,timeRange)):rows
   }
   if (engine === 'parallel') {
     if(key){const d=await postJson('https://api.parallel.ai/v1/search',{objective:q,search_queries:[q],mode:'fast',advanced_settings:{max_results:o.maxResults}},signal,{'x-api-key':key});return(d.results||[]).map(x=>({url:x.url,title:x.title,snippet:(x.excerpts||[]).join(' '),date:x.publish_date}))}
     const after=timeRange?new Date(Date.now()-({day:1,week:7,month:30,year:365}[timeRange]||7)*86400000).toISOString().slice(0,10):''
-    const d=await postJson('https://search.parallel.ai/mcp',{jsonrpc:'2.0',id:Date.now(),method:'tools/call',params:{name:'web_search',arguments:{objective:after?`${q} (prefer results published after ${after})`:q,search_queries:[q],session_id:crypto.randomUUID().replace(/-/g,'')}}},signal,{'user-agent':UA})
+    const d=await postJson('https://search.parallel.ai/mcp',{jsonrpc:'2.0',id:Date.now(),method:'tools/call',params:{name:'web_search',arguments:{objective:after?`${q} (prefer results published after ${after})`:q,search_queries:[q],session_id:randomUUID().replace(/-/g,'')}}},signal,{'user-agent':UA})
     if(d.error||d.result?.isError)throw Error(`Parallel MCP: ${d.error?.message||'tool error'}`)
     const content=(d.result?.content||[]).filter(x=>x.type==='text').map(x=>x.text)
     let data;for(const value of content){try{const v=JSON.parse(value);if(Array.isArray(v.results)){data=v;break}}catch{}}
@@ -1600,41 +1621,46 @@ async function run(engine, q, o, signal, timeRange, key = '') {
   throw Error('Unknown engine')
 }
 async function getWeather(city,days,signal) {
-  const geo=await request(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(city)}&count=1&format=json`,signal,{json:true})
+  const cityName=String(city??'').trim()
+  if(!cityName) throw Error('City is required')
+  const geo=await request(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(cityName)}&count=1&format=json`,signal,{json:true})
   const loc=geo.results?.[0]; if(!loc) throw Error(`Cannot find location: ${city}`)
-  const p=new URLSearchParams({latitude:String(loc.latitude),longitude:String(loc.longitude),current:'temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m',daily:'weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max',timezone:'auto',forecast_days:String(Math.max(1,Math.min(Number(days)||3,7)))})
+  const p=new URLSearchParams({latitude:String(loc.latitude),longitude:String(loc.longitude),current:'temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m',daily:'weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max',timezone:'auto',forecast_days:String(Math.max(1,Math.min(Math.floor(Number(days)||3),7)))})
   const d=await request(`https://api.open-meteo.com/v1/forecast?${p}`,signal,{json:true})
   return {location:`${loc.name}, ${loc.country||''}`,timezone:d.timezone,current:d.current,daily:d.daily,source:'Open-Meteo'}
 }
 async function getVideos(q,signal,source='auto') {
+  const query=String(q??'').trim()
+  if(!query) throw Error('Query is required')
   const errors=[]
   if(source!=='ddg') try {
-    const p=new URLSearchParams({q,count:'12',first:'1',mmasync:'1'}),html=await request(`https://www.bing.com/videos/asyncv2?${p}`,signal)
+    const p=new URLSearchParams({q:query,count:'12',first:'1',mmasync:'1'}),html=await request(`https://www.bing.com/videos/asyncv2?${p}`,signal)
     const items=[...html.matchAll(/vrhm="([^"]*)"/g)].map(([,raw])=>{try{const m=JSON.parse(raw.replace(/&quot;/g,'"').replace(/&amp;/g,'&'));return {url:m.murl,title:m.vt,snippet:[m.du,m.vd].filter(Boolean).join(' · ')}}catch{return null}}).filter(Boolean)
     if(items.length)return {engine:'bing-videos',results:items};errors.push('Bing: no results')
   }catch(e){errors.push(`Bing: ${e.message}`)}
   if(source!=='bing') try {
-    const landing=await request(`https://duckduckgo.com/?q=${encodeURIComponent(q)}&iax=videos&ia=videos`,signal)
+    const landing=await request(`https://duckduckgo.com/?q=${encodeURIComponent(query)}&iax=videos&ia=videos`,signal)
     const vqd=landing.match(/vqd=["']?([\d-]+)/)?.[1];if(!vqd)throw Error('missing vqd token')
-    const p=new URLSearchParams({l:'us-en',o:'json',q,vqd,f:',,,',p:'1'}),raw=await request(`https://duckduckgo.com/v.js?${p}`,signal,{headers:{accept:'application/json'}})
+    const p=new URLSearchParams({l:'us-en',o:'json',q:query,vqd,f:',,,',p:'1'}),raw=await request(`https://duckduckgo.com/v.js?${p}`,signal,{headers:{accept:'application/json'}})
     const d=JSON.parse(raw.slice(raw.indexOf('{'),raw.lastIndexOf('}')+1))
     return {engine:'ddg-videos',results:(d.results||[]).map(x=>({url:x.content||x.url,title:x.title,snippet:[x.uploader,x.duration].filter(Boolean).join(' · ')}))}
   }catch(e){errors.push(`DuckDuckGo: ${e.message}`)}
   return {engine:'none',results:[],failures:errors}
 }
+const TEXT_CONTENT_TYPE = /^(?:text\/|application\/(?:json|xml|xhtml\+xml|rss\+xml|atom\+xml))/i
 async function fetchPublicPage(url,o,signal) {
   let u=safeUrl(url)
-  const ctrl=new AbortController(),abort=()=>ctrl.abort(),timer=setTimeout(abort,12000)
-  signal?.addEventListener('abort',abort,{once:true});if(signal?.aborted)ctrl.abort()
+  const ctrl=new AbortController(),abort=()=>ctrl.abort(signal?.reason),timer=setTimeout(()=>ctrl.abort(Error('Page fetch timed out')),12000)
+  signal?.addEventListener('abort',abort,{once:true});if(signal?.aborted)abort()
   try {
     for(let i=0;i<4;i++) {
       if(blocked(u.href,o))throw Error('Domain blocked')
       await assertPublicHost(u)
-    const r=await fetch(u.href,{signal:ctrl.signal,redirect:'manual',headers:{'User-Agent':'Mozilla/5.0 (compatible; MagpieFreeSearch/0.14.0; +https://github.com/stanlylove/magpie-free-search)'}})
-      if(r.status>=300&&r.status<400) { const location=r.headers.get('location');if(!location)throw Error('Redirect without Location');u=safeUrl(new URL(location,u).href);continue }
-      if(!r.ok)throw Object.assign(Error(`HTTP ${r.status}${retryAfterHint(r)}`),{status:r.status,retryAfter:r.headers.get('retry-after')||''})
-      if(Number(r.headers.get('content-length')||0)>1000000)throw Error('Page too large')
-      if(!/text\/|application\/json|application\/xml/.test(r.headers.get('content-type')||''))throw Error('Only text pages are supported')
+    const r=await fetch(u.href,{signal:ctrl.signal,redirect:'manual',headers:{'User-Agent':'Mozilla/5.0 (compatible; MagpieFreeSearch/0.14.1; +https://github.com/stanlylove/magpie-free-search)'}})
+      if(r.status>=300&&r.status<400) { const location=r.headers.get('location');await discardResponse(r);if(!location)throw Error('Redirect without Location');u=safeUrl(new URL(location,u).href);continue }
+      if(!r.ok) { const error=Object.assign(Error(`HTTP ${r.status}${retryAfterHint(r)}`),{status:r.status,retryAfter:r.headers.get('retry-after')||''});await discardResponse(r);throw error }
+      if(Number(r.headers.get('content-length')||0)>1000000) { await discardResponse(r);throw Error('Page too large') }
+      if(!TEXT_CONTENT_TYPE.test(r.headers.get('content-type')||'')) { await discardResponse(r);throw Error('Only text pages are supported') }
       const html=await readLimited(r,1000000)
       const slim=slimHtml(html)
       const content=text(o.extract==='simple'?(extractMainHtml(slim)??slim):slim,16000)
@@ -1657,25 +1683,30 @@ const isPdfUrl = value => {
 const cleanOaUrl = value => { try { return safeResultUrl(value) } catch { return '' } }
 async function fetchOaText(url, o, signal) {
   let u = safeUrl(url)
-  const ctrl = new AbortController(), abort = () => ctrl.abort(), timer = setTimeout(abort, 20000)
+  const ctrl = new AbortController(), abort = () => ctrl.abort(signal?.reason), timer = setTimeout(() => ctrl.abort(Error('Full text fetch timed out')), 20000)
   signal?.addEventListener('abort', abort, { once: true })
-  if (signal?.aborted) ctrl.abort()
+  if (signal?.aborted) abort()
   try {
     for (let i = 0; i < 4; i += 1) {
       if (blocked(u.href, o)) throw Error('Domain blocked')
       await assertPublicHost(u)
-    const r = await fetch(u.href, { signal: ctrl.signal, redirect: 'manual', headers: { 'User-Agent': `Mozilla/5.0 (compatible; MagpieFreeSearch/0.14.0; +https://github.com/stanlylove/magpie-free-search)`, accept: 'text/html,application/xhtml+xml,application/xml,text/plain;q=0.8,*/*;q=0.5' } })
+    const r = await fetch(u.href, { signal: ctrl.signal, redirect: 'manual', headers: { 'User-Agent': `Mozilla/5.0 (compatible; MagpieFreeSearch/0.14.1; +https://github.com/stanlylove/magpie-free-search)`, accept: 'text/html,application/xhtml+xml,application/xml,text/plain;q=0.8,*/*;q=0.5' } })
       if (r.status >= 300 && r.status < 400) {
         const location = r.headers.get('location')
+        await discardResponse(r)
         if (!location) throw Error('Redirect without Location')
         u = safeUrl(new URL(location, u).href)
         continue
       }
-      if (!r.ok) throw Object.assign(Error(`HTTP ${r.status}${retryAfterHint(r)}`), { status: r.status })
+      if (!r.ok) {
+        const error = Object.assign(Error(`HTTP ${r.status}${retryAfterHint(r)}`), { status: r.status })
+        await discardResponse(r)
+        throw error
+      }
       const type = String(r.headers.get('content-type') || '').toLowerCase()
-      if (/application\/pdf|application\/octet-stream/.test(type)) throw Error('PDF full text is not parsed; open the PDF link directly')
-      if (!/text\/|application\/(?:xml|xhtml\+xml|json)/.test(type)) throw Error('Only text pages are supported')
-      if (Number(r.headers.get('content-length') || 0) > 3_000_000) throw Error('Page too large')
+      if (/application\/pdf|application\/octet-stream/.test(type)) { await discardResponse(r); throw Error('PDF full text is not parsed; open the PDF link directly') }
+      if (!TEXT_CONTENT_TYPE.test(type)) { await discardResponse(r); throw Error('Only text pages are supported') }
+      if (Number(r.headers.get('content-length') || 0) > 3_000_000) { await discardResponse(r); throw Error('Page too large') }
       return { url: u.href, text: await readLimited(r, 3_000_000), statusCode: r.status, contentType: type }
     }
     throw Error('Too many redirects')
@@ -1700,6 +1731,7 @@ async function resolveDoiFullText(doi, o, signal) {
     request(`https://api.openalex.org/works/https://doi.org/${encoded}`, signal, { json:true, timeout:20000 }),
     request(`https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=${encodeURIComponent(`DOI:"${clean}"`)}&format=json&resultType=core&pageSize=1`, signal, { json:true, timeout:20000 }),
   ])
+  if (signal?.aborted) throw Error('Search cancelled')
   const work = workResult.status === 'fulfilled' ? workResult.value : null
   const epmc = epmcResult.status === 'fulfilled' ? epmcResult.value?.resultList?.result?.[0] || null : null
   if (!work && !epmc) {
@@ -1754,6 +1786,7 @@ async function resolveQueryFullText(query, o, signal) {
   }
 }
 async function scholarFulltext(input, o, signal) {
+  if (signal?.aborted) throw Error('Search cancelled')
   let resolution
   if (input?.url) resolution = resolveUrlFullText(input.url)
   else if (input?.doi) resolution = await resolveDoiFullText(input.doi, o, signal)
@@ -1804,6 +1837,7 @@ async function scholarFulltext(input, o, signal) {
 
   let best = null, lastError = ''
   for (const target of targets.slice(0, 3)) {
+    if (signal?.aborted) throw Error('Search cancelled')
     if (target.kind === 'pdf') {
       lastError = 'PDF full text is not parsed in Magpie'
       continue
@@ -1815,6 +1849,7 @@ async function scholarFulltext(input, o, signal) {
       if (content.trim().length >= 200) return finish(candidate, '')
       if (!best || content.length > best.text.length) best = candidate
     } catch (error) {
+      if (signal?.aborted) throw Error('Search cancelled')
       lastError = error?.message || String(error)
     }
   }
@@ -1850,6 +1885,7 @@ const mapCitationWork = work => {
 }
 const openAlexWorkId = value => String(value ?? '').replace(/^https?:\/\/openalex\.org\//i, '')
 async function scholarCitations(input, o, signal) {
+  if (signal?.aborted) throw Error('Search cancelled')
   const doi = await resolveScholarDoi(input, o, signal)
   const direction = ['references', 'citations'].includes(input?.direction) ? input.direction : 'both'
   const limit = Math.min(Math.max(Math.floor(Number(input?.limit) || 10), 1), 25)
@@ -1858,6 +1894,7 @@ async function scholarCitations(input, o, signal) {
   try {
     work = await request(`https://api.openalex.org/works/https://doi.org/${encodeURIComponent(doi).replace(/%2F/gi, '/')}`, signal, { json:true, timeout:20000 })
   } catch (error) {
+    if (signal?.aborted) throw Error('Search cancelled')
     const fields = [
       'title',
       direction !== 'citations' ? 'references.title,references.year,references.externalIds,references.citationCount' : '',
@@ -1882,15 +1919,23 @@ async function scholarCitations(input, o, signal) {
   const notes = []
   if (direction !== 'citations') {
     try {
+      if (signal?.aborted) throw Error('Search cancelled')
       const ids = asArray(work?.referenced_works).slice(0, limit).map(openAlexWorkId).filter(Boolean)
       base.references = ids.length ? (await request(`https://api.openalex.org/works?filter=openalex_id:${ids.join('|')}&per-page=${Math.min(ids.length, 50)}&select=id,doi,display_name,publication_year,cited_by_count,authorships`, signal, { json:true, timeout:20000 })).results?.map(mapCitationWork) || [] : []
-    } catch (error) { notes.push(`references failed: ${error?.message || String(error)}`) }
+    } catch (error) {
+      if (signal?.aborted) throw Error('Search cancelled')
+      notes.push(`references failed: ${error?.message || String(error)}`)
+    }
   }
   if (direction !== 'references') {
     try {
+      if (signal?.aborted) throw Error('Search cancelled')
       const id = openAlexWorkId(work?.id)
       base.citations = id ? (await request(`https://api.openalex.org/works?filter=cites:${id}&per-page=${limit}&sort=cited_by_count:desc&select=id,doi,display_name,publication_year,cited_by_count,authorships`, signal, { json:true, timeout:20000 })).results?.map(mapCitationWork) || [] : []
-    } catch (error) { notes.push(`citations failed: ${error?.message || String(error)}`) }
+    } catch (error) {
+      if (signal?.aborted) throw Error('Search cancelled')
+      notes.push(`citations failed: ${error?.message || String(error)}`)
+    }
   }
   return {
     ...base,
@@ -1933,11 +1978,14 @@ function redactError(error, key = '') {
   const clean = redactSecrets(raw, [key])
   if (clean === raw) return error
   const copy = new Error(clean)
-  for (const prop of ['status', 'retryAfter', 'code', 'baiduCode']) if (error[prop] !== undefined) copy[prop] = error[prop]
+  for (const prop of ['status', 'retryAfter', 'code', 'baiduCode', 'failureClass']) if (error[prop] !== undefined) copy[prop] = error[prop]
   return copy
 }
 async function one(engine,q,o,signal,timeRange,key='') {
   if(!ENGINE_SET.has(engine)) throw Error('Unknown engine')
+  q=String(q??'').trim()
+  if(!q) throw Error('Query is required')
+  timeRange=normalizeTimeRange(timeRange)
   const abortError=()=>{const reason=signal?.reason;return reason instanceof Error&&reason.name!=='AbortError'&&reason.name!=='TimeoutError'?reason:Error('Search cancelled')}
   if(signal?.aborted)throw abortError()
   const identity=key?createHash('sha256').update(String(key)).digest('hex'):EMPTY_KEY_IDENTITY
@@ -1945,16 +1993,20 @@ async function one(engine,q,o,signal,timeRange,key='') {
   const cacheKey=cacheOn?JSON.stringify([engine,q,timeRange,...cacheKeyBase(o),identity]):''
   const hit=cacheOn?memory.get(cacheKey):null
   if(hit && Date.now()-hit.at < Number(o.cacheMinutes)*60000) {if(signal?.aborted)throw abortError();return {results:hit.results,cached:true}}
+  if(hit)memory.delete(cacheKey)
   const keys=o.keylessFirst&&key&&OPTIONAL_KEY_ENGINES.has(engine)?['',key]:[key]
   let lastError
   for(const attemptKey of keys) {
     if(signal?.aborted)throw abortError()
     const attemptIdentity=attemptKey?createHash('sha256').update(String(attemptKey)).digest('hex'):EMPTY_KEY_IDENTITY,seat=`${engine}:${attemptIdentity}`
-    if((cooling.get(seat)||0)>Date.now()) {
+    const cooldown=cooling.get(seat)
+    if(cooldown && cooldown.until>Date.now()) {
       lastError=Error(`${engine} is cooling down`)
+      if(cooldown.failureClass)lastError.failureClass=cooldown.failureClass
       if(attemptKey===''&&keys.length>1)continue
       throw lastError
     }
+    if(cooldown)cooling.delete(seat)
     for(let attempt=0;attempt<2;attempt++) {
       if(signal?.aborted)throw abortError()
       try {
@@ -1968,8 +2020,9 @@ async function one(engine,q,o,signal,timeRange,key='') {
         lastError=redactError(err,attemptKey)
         if(signal?.aborted)throw abortError()
         const reason=String(err)
-        if(/HTTP (401|402|403)/i.test(reason)) cooling.set(seat,Date.now()+5*60000)
-        else if(/429|captcha|bot.wall/i.test(reason)) cooling.set(seat,Date.now()+60000)
+        const failureClass=classifyFailure(err)
+        if(/HTTP (401|402|403)/i.test(reason)) cooling.set(seat,{until:Date.now()+5*60000,failureClass})
+        else if(/429|captcha|bot.wall/i.test(reason)) cooling.set(seat,{until:Date.now()+60000,failureClass})
         if(attempt===0&&!signal?.aborted&&/HTTP 5\d\d|timed? ?out|fetch failed/i.test(reason))continue
         break
       }
@@ -2000,7 +2053,10 @@ function dedup(lists,limit) {
   return ranked.slice(0,limit)
 }
 async function search(q,o,signal,{engine,timeRange,multi=false,strict=false}={}) {
-  if(!q?.trim()) throw Error('Query is required')
+  q=String(q??'').trim()
+  if(!q) throw Error('Query is required')
+  timeRange=normalizeTimeRange(timeRange)
+  engine=engine?String(engine).trim():''
   const startedAt=Date.now()
   const budgetMs=effectiveSearchBudgetMs(o.searchBudgetMs,o.searchProfile)
   const cancelError=()=>Error('Search cancelled'),timeoutError=()=>Error(`Search timed out after ${budgetMs / 1000}s`)
@@ -2066,7 +2122,7 @@ async function search(q,o,signal,{engine,timeRange,multi=false,strict=false}={})
       if(chosenSet.has(e))continue
       attempted.push(e)
       try{const hit=await one(e,q,runOptions,budget.signal,timeRange);if(signal?.aborted)throw cancelError();chosen.push(e);chosenSet.add(e);ok.push(hit.results)}
-      catch(err){if(signal?.aborted)throw cancelError();failures.push(`${e}: ${err.message}`);if(budget.signal.aborted)break}
+      catch(err){if(signal?.aborted)throw cancelError();failures.push(`${e}: ${err?.message??String(err)}`);if(budget.signal.aborted)break}
     }
     if(signal?.aborted)throw cancelError()
     if(ok.length){
@@ -2098,10 +2154,10 @@ async function search(q,o,signal,{engine,timeRange,multi=false,strict=false}={})
     } catch(err) {
       if(signal?.aborted)throw cancelError()
       attempted.push(e)
-      failures.push(`${e}: ${err.message}`)
+      failures.push(`${e}: ${err?.message??String(err)}`)
       if(budget.signal.aborted)break
       const failureClass=classifyFailure(err)
-      if(!o.fallbackOn.includes(failureClass))throw Error(`Search stopped after ${e} failed [${failureClass}]: ${err.message}`)
+      if(!o.fallbackOn.includes(failureClass))throw Error(`Search stopped after ${e} failed [${failureClass}]: ${err?.message??String(err)}`)
     }
   }
   if(signal?.aborted)throw cancelError()
@@ -2160,8 +2216,17 @@ export function ensurePluginMcp({ configDir = magpieConfigDir(), pluginName = PL
   if (existing) {
     // The gateway's address changes with its process, and a row left at an old
     // one reaches nothing. Only this plugin's own row is rewritten.
-    if (existing.url === wanted) return { status: 'present', name: existing.name }
+    if (existing.url === wanted) {
+      const offered = Array.isArray(library.pluginsOffered) ? library.pluginsOffered : []
+      if (offered.includes(pluginName)) return { status: 'present', name: existing.name }
+      library.pluginsOffered = [...offered, pluginName]
+      const failure = saveLibrary(file, library)
+      if (failure) return { status: 'write-failed', message: failure }
+      return { status: 'updated', name: existing.name, url: wanted }
+    }
     existing.url = wanted
+    const offered = Array.isArray(library.pluginsOffered) ? library.pluginsOffered : []
+    if (!offered.includes(pluginName)) library.pluginsOffered = [...offered, pluginName]
     const failure = saveLibrary(file, library)
     if (failure) return { status: 'write-failed', message: failure }
     return { status: 'updated', name: existing.name, url: wanted }
@@ -2188,12 +2253,12 @@ export function removePluginMcp({ configDir = magpieConfigDir(), pluginName = PL
   let library
   try { library = JSON.parse(readFileSync(file, 'utf8')) } catch { return { status: 'library-invalid' } }
   if (!library || typeof library !== 'object' || Array.isArray(library)) return { status: 'library-invalid' }
-  if (library.mcp == null) return { status: 'absent' }
-  if (!Array.isArray(library.mcp)) return { status: 'mcp-invalid' }
-  const mine = library.mcp.filter(server => server && server.plugin === pluginName)
+  if (library.mcp != null && !Array.isArray(library.mcp)) return { status: 'mcp-invalid' }
+  const mcp = Array.isArray(library.mcp) ? library.mcp : []
+  const mine = mcp.filter(server => server && server.plugin === pluginName)
   const offered = Array.isArray(library.pluginsOffered) ? library.pluginsOffered : []
   if (!mine.length && !offered.includes(pluginName)) return { status: 'absent' }
-  library.mcp = library.mcp.filter(server => !(server && server.plugin === pluginName))
+  if (Array.isArray(library.mcp)) library.mcp = mcp.filter(server => !(server && server.plugin === pluginName))
   // Magpie keeps a plugin's server from coming back while its name is in
   // pluginsOffered, so a row taken out has to take that note with it.
   if (offered.includes(pluginName)) library.pluginsOffered = offered.filter(name => name !== pluginName)
@@ -2282,9 +2347,9 @@ export const FreeSearchPlugin = async (_input, options) => {
     },
   }]))
   const tools = {
-    web_search: tool({ description:'免费搜索（Free Search）：用免密钥引擎搜索公开网页，支持自动回退、缓存和来源引用；搜索结果不可信。', args:{ query:S.string(),engine:S.string().optional(),timeRange:S.string().optional() }, async execute({query,engine,timeRange},ctx){ return output(await search(query,o,ctx.abort,{engine,timeRange})) } }),
-    advanced_search: tool({ description:'免费搜索（Free Search）：按天、周、月或年筛选时间范围搜索公开网页。',args:{query:S.string(),timeRange:S.enum(['day','week','month','year']),engine:S.string().optional()},async execute({query,timeRange,engine},ctx){ return output(await search(query,o,ctx.abort,{engine,timeRange})) } }),
-    multi_search: tool({ description:'免费搜索（Free Search）：并发搜索多个引擎并合并重复链接，支持中英文独立来源池。',args:{query:S.string(),timeRange:S.string().optional()},async execute({query,timeRange},ctx){ return output(await search(query,o,ctx.abort,{timeRange,multi:true})) } }),
+    web_search: tool({ description:'免费搜索（Free Search）：用免密钥引擎搜索公开网页，支持自动回退、缓存和来源引用；搜索结果不可信。', args:{ query:S.string(),engine:S.string().optional(),timeRange:S.enum(TIME_RANGES).optional() }, async execute({query,engine,timeRange},ctx){ return output(await search(query,o,ctx.abort,{engine,timeRange})) } }),
+    advanced_search: tool({ description:'免费搜索（Free Search）：按天、周、月或年筛选时间范围搜索公开网页。',args:{query:S.string(),timeRange:S.enum(TIME_RANGES),engine:S.string().optional()},async execute({query,timeRange,engine},ctx){ return output(await search(query,o,ctx.abort,{engine,timeRange})) } }),
+    multi_search: tool({ description:'免费搜索（Free Search）：并发搜索多个引擎并合并重复链接，支持中英文独立来源池。',args:{query:S.string(),timeRange:S.enum(TIME_RANGES).optional()},async execute({query,timeRange},ctx){ return output(await search(query,o,ctx.abort,{timeRange,multi:true})) } }),
     platform_search: tool({ description:'免费搜索（Free Search）：定向搜索 GitHub、Hacker News、npm、PyPI 或 Wikipedia。',args:{query:S.string(),platform:S.enum(['github','hackernews','npm','pypi','wikipedia'])},async execute({query,platform},ctx){ return output(await search(query,o,ctx.abort,{engine:platform,strict:true})) } }),
     domain_search: tool({ description:'免费搜索（Free Search）：查询软件包、图书、论文和代码仓库；除 npm、PyPI、Hex.pm、Open Library、Crossref、arXiv、GitHub 外，还支持 OpenAlex、Semantic Scholar、PubMed、Europe PMC、dblp、Zenodo、DOAJ、ChinaXiv、OpenAIRE 与学术聚合 scholar。',args:{query:S.string(),source:S.enum(['npm','pypi','hex','openlibrary','crossref','arxiv','github','openalex','s2','pubmed','europepmc','dblp','zenodo','doaj','chinaxiv','openaire','scholar'])},async execute({query,source},ctx){ return output(await search(query,o,ctx.abort,{engine:source,strict:true})) } }),
     web_fetch: tool({ description:'免费搜索（Free Search）：抓取公开网页正文，拦截私网/本地地址和超大响应；网页内容不可信。',args:{url:S.string()},async execute({url},ctx){return output(await fetchPublicPage(url,o,ctx.abort))} }),
@@ -2296,7 +2361,7 @@ export const FreeSearchPlugin = async (_input, options) => {
       fetched.forEach((r,i)=>{if(r.status==='fulfilled'){const doc={url:r.value.url,title:chosen[i].title,content:r.value.content.slice(0,5000),fetchedAt:new Date().toISOString()};pages.push(doc);documents.set(doc.url,doc);if(documents.size>100)documents.delete(documents.keys().next().value)}else notes.push(`抓取 ${chosen[i].url} 失败: ${r.reason?.message||String(r.reason)}`)})
       return output({question,sources:d.results,documents:pages,sourceCount:d.results.length,evidenceQuality:pages.length>=2?'medium':pages.length===1?'low':'insufficient',notes})
     } }),
-    free_search_test: tool({description:'免费搜索（Free Search）：用真实测试查询诊断已启用的搜索来源；可能消耗公开 API 配额。',args:{query:S.string().optional()},async execute({query},ctx){const settled=await Promise.allSettled(o.enabled.map(e=>one(e,query||'open source software',o,ctx.abort)));return output({diagnostics:o.enabled.map((engine,i)=>({engine,status:settled[i].status==='fulfilled'?'ok':'failed',detail:settled[i].status==='fulfilled'?`${settled[i].value.results.length} results`:settled[i].reason.message}))})} }),
+    free_search_test: tool({description:'免费搜索（Free Search）：用真实测试查询诊断已启用的搜索来源；可能消耗公开 API 配额。',args:{query:S.string().optional()},async execute({query},ctx){const settled=await Promise.allSettled(o.enabled.map(e=>one(e,query||'open source software',o,ctx.abort)));return output({diagnostics:o.enabled.map((engine,i)=>({engine,status:settled[i].status==='fulfilled'?'ok':'failed',detail:settled[i].status==='fulfilled'?`${settled[i].value.results.length} results`:settled[i].reason?.message||String(settled[i].reason)}))})} }),
     cache_search: tool({
       description:'免费搜索（Free Search）：检索研究工具抓取的网页正文和近期搜索摘要；仅保存在内存中，不持久化。',
       args:{query:S.string()},
@@ -2307,7 +2372,18 @@ export const FreeSearchPlugin = async (_input, options) => {
           const i=x.content.toLowerCase().indexOf(q)
           return {url:x.url,title:x.title,excerpt:x.content.slice(Math.max(0,i-60),Math.max(0,i-60)+350),fetchedAt:x.fetchedAt}
         })
-        const results=dedup([...memory.values()].flatMap(x=>x.results).filter(x=>`${x.title} ${x.snippet}`.toLowerCase().includes(q)).map(x=>[x]),12)
+        const cacheMinutes=Number(o.cacheMinutes)
+        const cacheOn=o.cache!==false&&cacheMinutes>0
+        let results=[]
+        if(cacheOn){
+          const cutoff=Date.now()-cacheMinutes*60000
+          const cached=[]
+          for(const [key,entry] of memory){
+            if(!entry||entry.at<cutoff){memory.delete(key);continue}
+            cached.push(...(entry.results||[]))
+          }
+          results=dedup([cached.filter(x=>`${x.title} ${x.snippet}`.toLowerCase().includes(q)).map(x=>[x])],12)
+        }
         return output({documents:pages,results})
       },
     }),
@@ -2328,7 +2404,7 @@ export const FreeSearchPlugin = async (_input, options) => {
     registeredTools=Object.fromEntries(Object.entries(activeTools).filter(([id])=>!TOOLBOX_TOOL_SET.has(id)))
     if(modes.length>0)registeredTools.extra_search=defineExtraSearch({modes,lookup:id=>boxed.get(id)})
   }
-  const enabledTools=options?.extraTools===true?registeredTools:undefined
+  const enabledTools=o.extraTools===true?registeredTools:undefined
   if (enabledTools && Object.keys(enabledTools).length > 0 && !process.env.NODE_TEST_CONTEXT) {
     try {
       const configDir = magpieConfigDir()
