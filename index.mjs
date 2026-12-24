@@ -143,7 +143,7 @@ const DEFAULTS = {
   disabledTools: [],
   toolbox: false,
 }
-const UA = 'magpie-free-search-port/0.13.1 (+https://github.com/stanlylove/magpie-free-search)'
+const UA = 'magpie-free-search-port/0.14.0 (+https://github.com/stanlylove/magpie-free-search)'
 const memory = new Map(), cooling = new Map(), documents = new Map()
 // Magpie accepts JSON Schema directly. Avoid Bun's implicit network install of
 // @opencode-ai/plugin when loading an unpacked local folder (20s host deadline).
@@ -1630,7 +1630,7 @@ async function fetchPublicPage(url,o,signal) {
     for(let i=0;i<4;i++) {
       if(blocked(u.href,o))throw Error('Domain blocked')
       await assertPublicHost(u)
-    const r=await fetch(u.href,{signal:ctrl.signal,redirect:'manual',headers:{'User-Agent':'Mozilla/5.0 (compatible; MagpieFreeSearch/0.13.1; +https://github.com/stanlylove/magpie-free-search)'}})
+    const r=await fetch(u.href,{signal:ctrl.signal,redirect:'manual',headers:{'User-Agent':'Mozilla/5.0 (compatible; MagpieFreeSearch/0.14.0; +https://github.com/stanlylove/magpie-free-search)'}})
       if(r.status>=300&&r.status<400) { const location=r.headers.get('location');if(!location)throw Error('Redirect without Location');u=safeUrl(new URL(location,u).href);continue }
       if(!r.ok)throw Object.assign(Error(`HTTP ${r.status}${retryAfterHint(r)}`),{status:r.status,retryAfter:r.headers.get('retry-after')||''})
       if(Number(r.headers.get('content-length')||0)>1000000)throw Error('Page too large')
@@ -1664,7 +1664,7 @@ async function fetchOaText(url, o, signal) {
     for (let i = 0; i < 4; i += 1) {
       if (blocked(u.href, o)) throw Error('Domain blocked')
       await assertPublicHost(u)
-    const r = await fetch(u.href, { signal: ctrl.signal, redirect: 'manual', headers: { 'User-Agent': `Mozilla/5.0 (compatible; MagpieFreeSearch/0.13.1; +https://github.com/stanlylove/magpie-free-search)`, accept: 'text/html,application/xhtml+xml,application/xml,text/plain;q=0.8,*/*;q=0.5' } })
+    const r = await fetch(u.href, { signal: ctrl.signal, redirect: 'manual', headers: { 'User-Agent': `Mozilla/5.0 (compatible; MagpieFreeSearch/0.14.0; +https://github.com/stanlylove/magpie-free-search)`, accept: 'text/html,application/xhtml+xml,application/xml,text/plain;q=0.8,*/*;q=0.5' } })
       if (r.status >= 300 && r.status < 400) {
         const location = r.headers.get('location')
         if (!location) throw Error('Redirect without Location')
@@ -1938,14 +1938,17 @@ function redactError(error, key = '') {
 }
 async function one(engine,q,o,signal,timeRange,key='') {
   if(!ENGINE_SET.has(engine)) throw Error('Unknown engine')
+  const abortError=()=>{const reason=signal?.reason;return reason instanceof Error&&reason.name!=='AbortError'&&reason.name!=='TimeoutError'?reason:Error('Search cancelled')}
+  if(signal?.aborted)throw abortError()
   const identity=key?createHash('sha256').update(String(key)).digest('hex'):EMPTY_KEY_IDENTITY
   const cacheOn=o.cache!==false&&Number(o.cacheMinutes)>0
   const cacheKey=cacheOn?JSON.stringify([engine,q,timeRange,...cacheKeyBase(o),identity]):''
   const hit=cacheOn?memory.get(cacheKey):null
-  if(hit && Date.now()-hit.at < Number(o.cacheMinutes)*60000) return {results:hit.results,cached:true}
+  if(hit && Date.now()-hit.at < Number(o.cacheMinutes)*60000) {if(signal?.aborted)throw abortError();return {results:hit.results,cached:true}}
   const keys=o.keylessFirst&&key&&OPTIONAL_KEY_ENGINES.has(engine)?['',key]:[key]
   let lastError
   for(const attemptKey of keys) {
+    if(signal?.aborted)throw abortError()
     const attemptIdentity=attemptKey?createHash('sha256').update(String(attemptKey)).digest('hex'):EMPTY_KEY_IDENTITY,seat=`${engine}:${attemptIdentity}`
     if((cooling.get(seat)||0)>Date.now()) {
       lastError=Error(`${engine} is cooling down`)
@@ -1953,15 +1956,17 @@ async function one(engine,q,o,signal,timeRange,key='') {
       throw lastError
     }
     for(let attempt=0;attempt<2;attempt++) {
+      if(signal?.aborted)throw abortError()
       try {
         const results=clean(await run(engine,q,o,signal,timeRange,attemptKey),o,engine)
+        if(signal?.aborted)throw abortError()
         if(!results.length)throw Error('No results')
         if(cacheOn){memory.set(cacheKey,{at:Date.now(),results});if(memory.size>50)memory.delete(memory.keys().next().value)}
         return {results,cached:false}
       }
       catch(err) {
         lastError=redactError(err,attemptKey)
-        if(signal?.aborted)throw Error('Search cancelled')
+        if(signal?.aborted)throw abortError()
         const reason=String(err)
         if(/HTTP (401|402|403)/i.test(reason)) cooling.set(seat,Date.now()+5*60000)
         else if(/429|captcha|bot.wall/i.test(reason)) cooling.set(seat,Date.now()+60000)
@@ -1998,9 +2003,10 @@ async function search(q,o,signal,{engine,timeRange,multi=false,strict=false}={})
   if(!q?.trim()) throw Error('Query is required')
   const startedAt=Date.now()
   const budgetMs=effectiveSearchBudgetMs(o.searchBudgetMs,o.searchProfile)
-  const budget=new AbortController(), timer=setTimeout(()=>budget.abort(),budgetMs)
-  const onAbort=()=>budget.abort();signal?.addEventListener('abort',onAbort,{once:true})
-  if(signal?.aborted)budget.abort()
+  const cancelError=()=>Error('Search cancelled'),timeoutError=()=>Error(`Search timed out after ${budgetMs / 1000}s`)
+  const budget=new AbortController(), timer=setTimeout(()=>budget.abort(timeoutError()),budgetMs)
+  const onAbort=()=>budget.abort(cancelError());signal?.addEventListener('abort',onAbort,{once:true})
+  if(signal?.aborted)budget.abort(cancelError())
   const attempted=[], failures=[]
   const buildMeta=(engineUsed,results,quality,degraded=false)=>({
     engineUsed:engineUsed||'',
@@ -2012,6 +2018,7 @@ async function search(q,o,signal,{engine,timeRange,multi=false,strict=false}={})
     quality:quality?{level:quality.level,reasons:quality.reasons}:{level:'low',reasons:['empty']},
   })
   try {
+  if(signal?.aborted)throw cancelError()
   const baseAvailable=o.enabled.filter(e=>ENGINE_SET.has(e))
   // Scholarly verticals are independent APIs, not aggregate members. A named
   // academic engine is callable even when it is absent from the web pool.
@@ -2028,17 +2035,40 @@ async function search(q,o,signal,{engine,timeRange,multi=false,strict=false}={})
     const pool=(isZh(q)?o.zhPool:o.enPool).filter(e=>availableSet.has(e))
     const maxEngines=effectiveMaxEngines(o.multiMaxEngines,effectiveProfile)
     const chosen=[...(pool.length?pool:available).slice(0,maxEngines>0?maxEngines:undefined)]
-    const settled=await Promise.allSettled(chosen.map(e=>one(e,q,runOptions,budget.signal,timeRange)))
-    const ok=settled.filter(x=>x.status==='fulfilled').map(x=>x.value.results)
-    settled.forEach((x,i)=>{attempted.push(chosen[i]);if(x.status==='rejected')failures.push(`${chosen[i]}: ${x.reason.message}`)})
+    const settled=new Array(chosen.length)
+    const jobs=chosen.map((e,i)=>one(e,q,runOptions,budget.signal,timeRange).then(
+      value=>{settled[i]={status:'fulfilled',value}},
+      reason=>{settled[i]={status:'rejected',reason}},
+    ))
+    let onBudgetAbort
+    const budgetRace=new Promise(resolve=>{
+      onBudgetAbort=()=>resolve('aborted')
+      if(budget.signal.aborted)onBudgetAbort()
+      else budget.signal.addEventListener('abort',onBudgetAbort,{once:true})
+    })
+    try{await Promise.race([Promise.all(jobs),budgetRace])}
+    finally{budget.signal.removeEventListener('abort',onBudgetAbort)}
+    if(signal?.aborted)throw cancelError()
+    const ok=[]
+    chosen.forEach((engine,i)=>{
+      attempted.push(engine)
+      const entry=settled[i]
+      if(!entry)failures.push(`${engine}: ${timeoutError().message}`)
+      else if(entry.status==='fulfilled')ok.push(entry.value.results)
+      else failures.push(`${engine}: ${entry.reason?.message??String(entry.reason)}`)
+    })
     const target=Math.max(1,Math.floor(effectiveMinSources(o.multiMinSources,effectiveProfile)||1))
     const chosenSet=new Set(chosen)
-    if(ok.length<target)for(const e of available){
+    if(!budget.signal.aborted&&ok.length<target)for(const e of available){
+      if(signal?.aborted)throw cancelError()
+      if(budget.signal.aborted)break
       if(ok.length>=target)break
       if(chosenSet.has(e))continue
       attempted.push(e)
-      try{const hit=await one(e,q,runOptions,budget.signal,timeRange);chosen.push(e);chosenSet.add(e);ok.push(hit.results)}catch(err){failures.push(`${e}: ${err.message}`)}
+      try{const hit=await one(e,q,runOptions,budget.signal,timeRange);if(signal?.aborted)throw cancelError();chosen.push(e);chosenSet.add(e);ok.push(hit.results)}
+      catch(err){if(signal?.aborted)throw cancelError();failures.push(`${e}: ${err.message}`);if(budget.signal.aborted)break}
     }
+    if(signal?.aborted)throw cancelError()
     if(ok.length){
       const results=dedup(ok,Math.min(Number(o.maxResults)||8,o.multiMaxResults))
       const quality=assessResultQuality({query:q,sources:results})
@@ -2051,9 +2081,11 @@ async function search(q,o,signal,{engine,timeRange,multi=false,strict=false}={})
   let lowQuality=null
   for(let i=0;i<chain.length;i++){
     const e=chain[i]
+    if(signal?.aborted)throw cancelError()
     if(budget.signal.aborted)break
     try {
       const hit=await one(e,q,runOptions,budget.signal,timeRange)
+      if(signal?.aborted)throw cancelError()
       attempted.push(e)
       const quality=assessResultQuality({query:q,sources:hit.results})
       const canRetryQuality=o.qualityGate&&quality.lowConfidence&&i+1<chain.length&&o.fallbackOn.includes('invalid-response')
@@ -2064,13 +2096,15 @@ async function search(q,o,signal,{engine,timeRange,multi=false,strict=false}={})
       }
       return {mode:'single',engine:e,fallback:e!==preferred,results:hit.results,cached:hit.cached,failures,meta:buildMeta(e,hit.results,quality,e!==preferred)}
     } catch(err) {
+      if(signal?.aborted)throw cancelError()
       attempted.push(e)
       failures.push(`${e}: ${err.message}`)
-      if(signal?.aborted) throw Error('Search cancelled')
+      if(budget.signal.aborted)break
       const failureClass=classifyFailure(err)
       if(!o.fallbackOn.includes(failureClass))throw Error(`Search stopped after ${e} failed [${failureClass}]: ${err.message}`)
     }
   }
+  if(signal?.aborted)throw cancelError()
   if(lowQuality) return {mode:'single',engine:lowQuality.engine,fallback:lowQuality.engine!==preferred,results:lowQuality.results,cached:lowQuality.cached,failures,meta:buildMeta(lowQuality.engine,lowQuality.results,lowQuality.quality,true)}
   return {mode:'failed',results:[],failures,meta:buildMeta('',[],null,true)}
   } finally {clearTimeout(timer);signal?.removeEventListener('abort',onAbort)}

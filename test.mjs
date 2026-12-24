@@ -20,7 +20,7 @@ test('Magpie 只声明 settings 面板，不注册独立插件页面', () => {
   assert.match(p.magpie.summary.zh, /21/)
   assert.ok(Buffer.byteLength(p.magpie.summary.zh, 'utf8') <= 300)
   assert.ok(p.magpie.summary.en)
-  assert.equal(p.version, '0.13.1')
+  assert.equal(p.version, '0.14.0')
   assert.equal(p.magpie.panels[0].slot, 'settings')
   assert.equal(p.magpie.panels[0].file, 'page/index.html')
   assert.equal(p.magpie.page, undefined)
@@ -920,6 +920,82 @@ test('缓存时长缺省回退 5 分钟，显式 0 仍禁用缓存', async () =>
     await disabled.tool.web_search.execute({query:'cache zero disables'},context())
     await disabled.tool.web_search.execute({query:'cache zero disables'},context())
     assert.equal(disabledCalls,2)
+  })
+})
+
+test('调用方取消会立即中止多引擎请求且不落入单引擎回退', async () => {
+  const {tool}=await FreeSearchPlugin({}, {enabled:['npm','github','pypi'],mode:'multi',enPool:['npm','github'],extraTools:true})
+  const ctrl=new AbortController()
+  let calls=0
+  await withFetch(async (_url,init)=>{
+    calls++
+    return new Promise((_resolve,reject)=>{
+      const abort=()=>reject(new DOMException('Aborted','AbortError'))
+      if(init.signal?.aborted)abort()
+      else init.signal?.addEventListener('abort',abort,{once:true})
+    })
+  },async()=>{
+    const run=tool.web_search.execute({query:'cancel inflight multi'},{abort:ctrl.signal})
+    setTimeout(()=>ctrl.abort(),20)
+    await assert.rejects(run,/Search cancelled/)
+  })
+  assert.equal(calls,2)
+  const preAborted=new AbortController()
+  preAborted.abort()
+  await assert.rejects(tool.web_search.execute({query:'cancel before start'},{abort:preAborted.signal}),/Search cancelled/)
+  assert.equal(calls,2)
+})
+
+test('Multi 到达总预算后保留已完成来源并停止等待未完成引擎', async () => {
+  const {tool}=await FreeSearchPlugin({}, {enabled:['npm','github'],mode:'auto',enPool:['npm','github'],searchProfile:'balanced',searchBudgetMs:1000,extraTools:true})
+  let calls=0
+  const started=Date.now()
+  await withFetch(async (url,init)=>{
+    calls++
+    if(String(url).includes('npmjs.org'))return json(npmData)
+    return await new Promise((_resolve,reject)=>{
+      const abort=()=>reject(new DOMException('Aborted','AbortError'))
+      if(init.signal?.aborted)abort()
+      else init.signal?.addEventListener('abort',abort,{once:true})
+    })
+  },async()=>{
+    const r=JSON.parse(await tool.web_search.execute({query:'multi budget partial result'},context()))
+    assert.equal(r.mode,'multi')
+    assert.equal(r.results[0].url,'https://www.npmjs.com/package/react')
+    assert.ok(r.failures.some(x=>/github/.test(x)))
+    assert.ok(Date.now()-started>=900)
+  })
+  assert.equal(calls,2)
+})
+
+test('已取消的请求不会命中缓存', async () => {
+  const {tool}=await FreeSearchPlugin({}, {enabled:['npm'],mode:'npm',extraTools:true})
+  let calls=0
+  await withFetch(async()=>{calls++;return json(npmData)},async()=>{
+    const query='cancelled cache hit check'
+    await tool.web_search.execute({query},context())
+    const ctrl=new AbortController()
+    ctrl.abort()
+    await assert.rejects(tool.web_search.execute({query},{abort:ctrl.signal}),/Search cancelled/)
+    assert.equal(calls,1)
+  })
+})
+
+test('逐引擎缓存键包含影响结果的引擎专属设置', async () => {
+  const a=await FreeSearchPlugin({}, {enabled:['bing'],mode:'bing',bingMarket:'en-US',extraTools:true})
+  const b=await FreeSearchPlugin({}, {enabled:['bing'],mode:'bing',bingMarket:'zh-CN',extraTools:true})
+  let calls=0
+  await withFetch(async url=>{
+    calls++
+    const market=new URL(String(url)).searchParams.get('mkt')
+    return new Response(`<li class="b_algo"><h2><a href="https://example.com/market-${market}">Bing market</a></h2><p>snippet</p></li>`)
+  },async()=>{
+    const query='cache key market configuration'
+    const first=JSON.parse(await a.tool.web_search.execute({query},context()))
+    const second=JSON.parse(await b.tool.web_search.execute({query},context()))
+    assert.equal(calls,2)
+    assert.match(first.results[0].url,/market-en-US/)
+    assert.match(second.results[0].url,/market-zh-CN/)
   })
 })
 

@@ -2,6 +2,23 @@
 
 本项目的插件版本、Git 标签和 GitHub Release 使用同一个版本号。每条记录同时标注本次同步的上游 `DDDMUC/dsh-free-search` 版本与提交，便于核对移植范围。
 
+## 0.14.0 — 2026-12-23
+
+上游基线：`DDDMUC/dsh-free-search` `1.4.7`（提交 `5b9eef6`）
+
+### 同步结论
+
+- 上游 `1.4.5..1.4.7` 的适用改动集中在 `cbb6794`（`fix(search): propagate multi cancellation and complete cache keys (#69)`）；另有共享工具文案重构、DSH 设置页 toolbox 开关、源码拆分及发布/文档提交。
+- 已移植：调用方取消时立即中止 Multi 与单引擎链并保留 `Search cancelled`，不再把取消伪装成 Multi 失败后回退；Multi 总预算到点后保留已完成来源、停止等待迟到引擎并跳过 top-up；top-up 使用剩余预算并响应取消；`one()`、缓存命中及引擎执行前后增加取消检查，取消后既不命中也不写入缓存；预算超时可正确显示超时原因。
+- 已核对本插件逐引擎原始结果缓存：`cacheKeyBase` 覆盖 `run()` / `clean()` 使用的全部配置字段（含 `bingMarket`、DeepSeek/Perplexity/SearXNG/Tavily 端点与专属参数、metaso/yuanbao/zhipu 设置等），无需移植上游面向整条聚合结果的缓存键或扩大缓存失效面。
+- 未移植（DSH 专用或不适用）：DSH 设置页与 toolbox UI、MCP 私有适配/面板架构、`lib/domain_meta.js` 与学术常量模块拆分、上游新增 assert 脚本。
+- 保持 MIT + NO CLAUDE License (MITNC-1.0)，不新增运行时依赖；离线测试全部使用 mock `fetch`，未调用真实付费供应商。
+
+### 验证
+
+- `node --check index.mjs`、`node --check page/app.js`：通过。
+- `node --test test.mjs`：115 项全部通过，0 失败；新增调用方取消与预取消、Multi 预算到点保留已完成来源、取消后不命中缓存、引擎专属缓存键回归用例。
+
 ## 0.13.1 — 2026-12-23
 
 上游基线：`DDDMUC/dsh-free-search` `1.4.5`（提交 `533efae`）
