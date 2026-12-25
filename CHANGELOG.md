@@ -2,6 +2,24 @@
 
 本项目的插件版本、Git 标签和 GitHub Release 使用同一个版本号。每条记录同时标注本次同步的上游 `DDDMUC/dsh-free-search` 版本与提交，便于核对移植范围。
 
+## 0.14.2 — 2026-12-25
+
+上游基线：`DDDMUC/dsh-free-search` `1.4.10`（提交 `799c93f`）
+
+### 同步结论
+
+- 上游 `v1.4.7..v1.4.10` 含 `1.4.8`（DSH 0.4 兼容）、`1.4.9`（本地 `file_search` 与 DSH 工具箱保存修正）、`1.4.10`（GitHub 专用 URL 前缀代理）；`1.4.10` 之后还有未发布的外部 CLI 抽取功能（#250 / #251），上游版本号仍为 `1.4.10`。
+- 已移植 `file_search`：只读搜索本地文本文件，支持关键词/正则、大小写、glob、上下文行、结果上限与取消检查；跳过隐藏文件、依赖目录、敏感文件名/扩展名、二进制、符号链接和超过 1 MB 的文件，不发起网络请求；已接入 `TOOL_IDS`、`toolbox` 模式 `file` 与设置页工具列表。
+- 已移植 GitHub 前缀代理：新增 `githubPrefix` 设置（默认关闭，仅接受无凭据、无查询参数、无片段的 `https://` 前缀），用于 `platform_search` / `domain_search` / `multi_search` 的 GitHub 查询与 `web_fetch` / `research` 抓取层；每跳校验前缀代理主机与重定向目标为公网地址，并还原原始 GitHub URL，不暴露代理地址。
+- 未移植（DSH 专用或不适用）：`1.4.8` 的 DSH 0.4 认证/workspace/`research_host` 适配；`1.4.9` 的 `toolbox` 字段 `volatile` 保存机制（本插件沿用保存后重启插件生效并明确提示）。`1.4.10` 之后尚未发布的 #250/#251 外部 CLI 正文抽取会执行用户配置的外部进程，且上游尚未发版，本轮暂不引入，待上游发布后评估。
+
+### 验证
+
+- `node --check index.mjs`、`node --check page/app.js`、`node --check test.mjs`：通过。
+- `node --test test.mjs`：130 项全部通过，0 失败；新增 `file_search`（跳过规则、glob、正则、大小写、上限、工具箱调用）、GitHub 前缀代理（规范化、白名单重写与还原、平台搜索行为与非法前缀回退直连）和设置页选项回归用例。
+- `git diff --check`：通过。
+- 全部网络测试使用 mock `fetch`，未调用真实付费供应商；未在 Magpie GUI 中逐项实测。
+
 ## 0.14.1 — 2026-12-24
 
 上游基线：`DDDMUC/dsh-free-search` `1.4.7`（提交 `5b9eef6`）

@@ -2,8 +2,9 @@ import { lookup } from 'node:dns/promises'
 import { createHash, randomUUID } from 'node:crypto'
 import { isIP } from 'node:net'
 import { copyFileSync, existsSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { readdir, readFile, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { basename, dirname, extname, join, relative as relativePath, resolve as resolvePath, sep } from 'node:path'
 
 // Independent Magpie/OpenCode implementation inspired by dsh-free-search (MITNC-1.0).
 // Options are supplied through magpie plugin options or the bundled settings page.
@@ -22,7 +23,7 @@ const AGGREGATE_ENGINES = FREE_ENGINES.filter(e => !ACADEMIC_ENGINES.includes(e)
 const REQUIRED_KEY = new Set(KEY_ENGINES)
 const OPTIONAL_KEY_ENGINES = new Set(['anysearch', 'tavily', 'firecrawl', 'you', 'exa', 'parallel', 'keenable'])
 const FAILURE_CLASSES = ['quota', 'auth', 'bot-wall', 'transient', 'invalid-response', 'unknown']
-const TOOL_IDS = ['web_search', 'advanced_search', 'multi_search', 'platform_search', 'domain_search', 'web_fetch', 'research', 'free_search_test', 'cache_search', 'video_search', 'weather', 'scholar_fulltext', 'scholar_citations']
+const TOOL_IDS = ['web_search', 'advanced_search', 'multi_search', 'platform_search', 'domain_search', 'web_fetch', 'research', 'free_search_test', 'cache_search', 'file_search', 'video_search', 'weather', 'scholar_fulltext', 'scholar_citations']
 // One-tool toolbox (upstream 1.3.0): with `toolbox: true` these long-tail tools
 // are not declared to the model; a single `extra_search({mode, args})` tool
 // reaches them. `advanced_search` stays top-level, as upstream keeps it.
@@ -33,6 +34,7 @@ const TOOLBOX_MODES = [
   ['multi', 'multi_search', '{query, timeRange?} 并发多个来源并合并去重'],
   ['research', 'research', '{question, depth?} 多引擎搜索并抓取网页生成证据包'],
   ['cache', 'cache_search', '{query} 检索已抓取网页正文与近期搜索摘要'],
+  ['file', 'file_search', '{query, path?, glob?} 搜索本地文本文件'],
   ['platform', 'platform_search', '{query, platform} 定向搜索 GitHub、Hacker News、npm、PyPI 或 Wikipedia'],
   ['diagnose', 'free_search_test', '{query?} 诊断已启用来源，仅在用户明确要求时调用'],
   ['paper', 'scholar_fulltext', '{doi|url|query, maxChars?} 获取论文开放获取全文'],
@@ -125,6 +127,7 @@ const DEFAULTS = {
   cache: true,
   cacheMinutes: 5,
   extract: 'off',
+  githubPrefix: '',
   maxResults: 8,
   multiMaxEngines: 0,
   multiMinSources: 0,
@@ -146,14 +149,14 @@ const DEFAULTS = {
   extraTools: false,
   toolbox: false,
 }
-const UA = 'magpie-free-search-port/0.14.1 (+https://github.com/stanlylove/magpie-free-search)'
+const UA = 'magpie-free-search-port/0.14.2 (+https://github.com/stanlylove/magpie-free-search)'
 const memory = new Map(), cooling = new Map(), documents = new Map()
 // Magpie accepts JSON Schema directly. Avoid Bun's implicit network install of
 // @opencode-ai/plugin when loading an unpacked local folder (20s host deadline).
 function field(type, values) {
   return { type, ...(values ? { enum: values } : {}), optional() { return { type, ...(values ? { enum: values } : {}), isOptional: true } } }
 }
-const S = { string: () => field('string'), number: () => field('number'), enum: values => field('string',values) }
+const S = { string: () => field('string'), number: () => field('number'), boolean: () => field('boolean'), enum: values => field('string',values) }
 function tool(def) {
   const shape=def.args ?? {},properties={},required=[]
   for(const [key,value] of Object.entries(shape)) {
@@ -289,6 +292,7 @@ function cfg(options) {
   o.multiMaxResults = normalizeMultiMaxResults(o.multiMaxResults)
   o.keylessFirst = o.keylessFirst !== false
   o.extract = o.extract === 'simple' ? 'simple' : 'off'
+  o.githubPrefix = normalizeGithubPrefix(o.githubPrefix)
   o.deepseekMinScore = Math.max(0, Math.min(3, Number(o.deepseekMinScore) || 0))
   o.bingMarket = /^[a-z]{2}-[A-Z]{2}$/.test(String(o.bingMarket || '').trim()) ? String(o.bingMarket).trim() : ''
   o.tavilyBaseUrl = String(o.tavilyBaseUrl || '').trim()
@@ -395,6 +399,204 @@ function safeUrl(raw) {
   const h = u.hostname.toLowerCase().replace(/^\[|\]$/g,'')
   if (h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.internal') || h.endsWith('.test') || /^\d+$/.test(h) || isIP(h) && privateAddress(h)) throw Error('Private or local URLs are not allowed')
   return u
+}
+// #249: optional GitHub-only URL-prefix proxy (for example https://gh-proxy.org/).
+// Only a clean https origin+path is accepted; anything else disables the proxy.
+const GITHUB_PREFIX_HOSTS = new Set(['api.github.com', 'raw.githubusercontent.com', 'github.com'])
+export function normalizeGithubPrefix(value) {
+  const raw = String(value ?? '').trim()
+  if (!raw) return ''
+  let url
+  try { url = new URL(raw) } catch { return '' }
+  if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash || !url.hostname) return ''
+  const pathname = url.pathname.endsWith('/') ? url.pathname : `${url.pathname}/`
+  return `${url.origin}${pathname}`
+}
+function isGithubTarget(url) {
+  return url.protocol === 'https:' && !url.username && !url.password && !url.port && GITHUB_PREFIX_HOSTS.has(url.hostname.toLowerCase())
+}
+export function githubRequestUrl(url, prefix = '') {
+  const clean = normalizeGithubPrefix(prefix)
+  if (!clean) return url
+  let target
+  try { target = new URL(url) } catch { return url }
+  return isGithubTarget(target) ? `${clean}${target.toString()}` : url
+}
+export function restoreGithubUrl(url, prefix = '') {
+  const raw = String(url ?? '')
+  const clean = normalizeGithubPrefix(prefix)
+  if (!clean || !raw.startsWith(clean)) return raw
+  const rest = raw.slice(clean.length)
+  try {
+    if (isGithubTarget(new URL(rest))) return rest
+  } catch {}
+  return raw
+}
+async function requestGithubJson(url, o, signal, headers = {}) {
+  const prefix = o.githubPrefix
+  if (!prefix) return request(url, signal, { json: true, headers })
+  const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(Error('Request timed out after 10000ms')), 10000)
+  const abort = () => ctrl.abort(signal?.reason)
+  signal?.addEventListener('abort', abort, { once: true })
+  if (signal?.aborted) ctrl.abort(signal.reason)
+  try {
+    let current = url
+    for (let i = 0; i < 4; i += 1) {
+      const requested = new URL(githubRequestUrl(current, prefix))
+      await assertPublicHost(requested)
+      const res = await fetch(requested.href, { signal: ctrl.signal, redirect: 'manual', headers: { 'User-Agent': UA, ...headers } })
+      if (res.status >= 300 && res.status < 400) {
+        const location = res.headers.get('location')
+        await discardResponse(res)
+        if (!location) throw Error('Redirect without Location')
+        current = safeUrl(restoreGithubUrl(new URL(location, requested).href, prefix)).href
+        continue
+      }
+      if (!res.ok) {
+        const error = Object.assign(Error(`HTTP ${res.status}${retryAfterHint(res)}`), { status: res.status, retryAfter: res.headers.get('retry-after') || '' })
+        await discardResponse(res)
+        throw error
+      }
+      return JSON.parse(await readLimited(res, 2_000_000))
+    }
+    throw Error('Too many redirects')
+  } finally { clearTimeout(timer); signal?.removeEventListener('abort', abort) }
+}
+// Local read-only text file search (upstream 1.4.9 #247). Never touches the network.
+const LOCAL_SEARCH_MAX_RESULTS = 50
+const LOCAL_SEARCH_MAX_CONTEXT_LINES = 5
+const LOCAL_SEARCH_MAX_FILE_BYTES = 1024 * 1024
+const LOCAL_SEARCH_MAX_FILES = 10_000
+const LOCAL_SEARCH_QUERY_MAX_CHARS = 200
+const LOCAL_SEARCH_LINE_MAX_CHARS = 300
+const LOCAL_SEARCH_IGNORED_DIRS = new Set(['.git', '.hg', '.svn', 'node_modules', 'dist', 'build', 'out', 'coverage', '.next', '.nuxt', '.cache', '.turbo', '.venv', 'venv', '__pycache__', '.idea', '.vscode'])
+const LOCAL_SEARCH_SENSITIVE_NAMES = new Set(['.env', '.npmrc', '.netrc', '.git-credentials', '.pgpass', '.credentials', '.credentials.json', '.credentials.yaml', '.credentials.yml', 'credentials.json', 'credentials.yaml', 'credentials.yml', 'credentials.txt', 'secrets.json', 'secrets.yaml', 'secrets.yml', 'secrets.txt', 'auth.json', 'token.json'])
+const LOCAL_SEARCH_SENSITIVE_EXTENSIONS = new Set(['.pem', '.key', '.p12', '.pfx', '.jks', '.keystore'])
+function expandLocalPath(value) {
+  const raw = String(value ?? '').trim()
+  if (raw === '~') return homedir()
+  if (raw.startsWith('~/') || raw.startsWith('~\\')) return join(homedir(), raw.slice(2))
+  return raw
+}
+function clampLocalInt(value, min, max, fallback) {
+  const n = Number(value)
+  if (!Number.isFinite(n)) return fallback
+  return Math.min(max, Math.max(min, Math.trunc(n)))
+}
+function isSensitiveLocalFile(name) {
+  const lower = name.toLowerCase()
+  if (lower === '.env' || lower.startsWith('.env.')) return true
+  if (LOCAL_SEARCH_SENSITIVE_NAMES.has(lower)) return true
+  if (/^id_(rsa|ed25519|ecdsa|dsa)(\.pub)?$/.test(lower)) return true
+  return LOCAL_SEARCH_SENSITIVE_EXTENSIONS.has(extname(lower))
+}
+function cleanLocalSearchLine(line) {
+  const chars = Array.from(String(line ?? '').trim())
+  return chars.length > LOCAL_SEARCH_LINE_MAX_CHARS ? `${chars.slice(0, LOCAL_SEARCH_LINE_MAX_CHARS - 1).join('')}…` : chars.join('')
+}
+function createLocalGlobMatcher(glob) {
+  const normalized = String(glob).trim().replace(/\\/g, '/')
+  const matchBasename = !normalized.includes('/')
+  let pattern = ''
+  for (let i = 0; i < normalized.length; i += 1) {
+    const ch = normalized[i]
+    if (ch === '*') {
+      if (normalized[i + 1] === '*') {
+        i += 1
+        if (normalized[i + 1] === '/') { i += 1; pattern += '(?:.*/)?' } else pattern += '.*'
+      } else pattern += '[^/]*'
+    } else if (ch === '?') pattern += '[^/]'
+    else if ('^$+.()|{}[]\\'.includes(ch)) pattern += `\\${ch}`
+    else pattern += ch
+  }
+  const regex = new RegExp(`^${pattern}$`)
+  return relPath => {
+    const target = matchBasename ? relPath.slice(relPath.lastIndexOf('/') + 1) : relPath
+    return Boolean(target) && regex.test(target)
+  }
+}
+async function searchLocalFiles(args = {}) {
+  const query = String(args.query ?? '').trim()
+  if (!query) throw Error('query is required')
+  if ([...query].length > LOCAL_SEARCH_QUERY_MAX_CHARS) throw Error(`query is too long (max ${LOCAL_SEARCH_QUERY_MAX_CHARS} characters)`)
+  if (args.signal?.aborted) throw Error('search aborted')
+  const rawPath = typeof args.path === 'string' && args.path.trim() !== '' ? expandLocalPath(args.path) : process.cwd()
+  let root
+  try { root = await realpath(resolvePath(rawPath)) } catch { throw Error(`path not found: ${rawPath}`) }
+  const rootStat = await stat(root)
+  if (!rootStat.isDirectory() && !rootStat.isFile()) throw Error(`path must be a file or directory: ${rawPath}`)
+  const maxResults = clampLocalInt(args.maxResults, 1, LOCAL_SEARCH_MAX_RESULTS, 10)
+  const contextLines = clampLocalInt(args.contextLines, 0, LOCAL_SEARCH_MAX_CONTEXT_LINES, 1)
+  const caseSensitive = args.caseSensitive === true
+  let matcher
+  if (args.regex === true) {
+    let regex
+    try { regex = new RegExp(query, caseSensitive ? 'u' : 'iu') } catch (error) { throw Error(`invalid regular expression: ${error instanceof Error ? error.message : String(error)}`) }
+    matcher = line => regex.test(line)
+  } else {
+    const needle = caseSensitive ? query : query.toLowerCase()
+    matcher = line => (caseSensitive ? line : line.toLowerCase()).includes(needle)
+  }
+  const matches = []
+  let filesScanned = 0
+  let truncated = false
+  const pathFilter = typeof args.glob === 'string' && args.glob.trim() !== '' ? createLocalGlobMatcher(args.glob) : null
+  const checkAbort = () => { if (args.signal?.aborted) throw Error('search aborted') }
+  const visitFile = async (absPath, relPath) => {
+    if (truncated) return
+    checkAbort()
+    if (pathFilter && !pathFilter(relPath)) return
+    if (filesScanned >= LOCAL_SEARCH_MAX_FILES) { truncated = true; return }
+    let fileStat
+    try { fileStat = await stat(absPath) } catch { return }
+    if (!fileStat.isFile() || fileStat.size > LOCAL_SEARCH_MAX_FILE_BYTES) return
+    filesScanned += 1
+    let buffer
+    try { buffer = await readFile(absPath) } catch { return }
+    if (buffer.includes(0)) return
+    const lines = buffer.toString('utf8').split(/\r?\n/)
+    for (let index = 0; index < lines.length; index += 1) {
+      checkAbort()
+      if (!matcher(lines[index])) continue
+      if (matches.length >= maxResults) { truncated = true; return }
+      const context = []
+      if (contextLines > 0) {
+        const from = Math.max(0, index - contextLines)
+        const to = Math.min(lines.length - 1, index + contextLines)
+        for (let lineIndex = from; lineIndex <= to; lineIndex += 1) {
+          if (lineIndex === index) continue
+          context.push({ line: lineIndex + 1, text: cleanLocalSearchLine(lines[lineIndex]) })
+        }
+      }
+      matches.push({ path: relPath, line: index + 1, text: cleanLocalSearchLine(lines[index]), context })
+    }
+  }
+  const rootDir = rootStat.isFile() ? dirname(root) : root
+  const walk = async dir => {
+    if (truncated) return
+    checkAbort()
+    let entries
+    try { entries = await readdir(dir, { withFileTypes: true }) } catch { return }
+    entries.sort((a, b) => a.name.localeCompare(b.name))
+    for (const entry of entries) {
+      if (truncated) return
+      checkAbort()
+      const name = entry.name
+      if (name.startsWith('.') || entry.isSymbolicLink()) continue
+      const absPath = join(dir, name)
+      if (entry.isDirectory()) {
+        if (LOCAL_SEARCH_IGNORED_DIRS.has(name.toLowerCase())) continue
+        await walk(absPath)
+      } else if (entry.isFile()) {
+        if (isSensitiveLocalFile(name)) continue
+        await visitFile(absPath, relativePath(rootDir, absPath).split(sep).join('/'))
+      }
+    }
+  }
+  if (rootStat.isFile()) {
+    if (!isSensitiveLocalFile(basename(root))) await visitFile(root, basename(root))
+  } else await walk(root)
+  return { root: rootDir, query, matches, truncated, filesScanned }
 }
 // Tavily-compatible endpoint: http(s) only, no query/fragment, always ends in /search.
 function tavilyEndpoint(value) {
@@ -1234,7 +1436,7 @@ async function run(engine, q, o, signal, timeRange, key = '') {
     const d=await request(u.href,signal,{json:true,redirect:'error'}); return (d.results||[]).map(x=>({url:x.url,title:x.title,snippet:x.content,date:x.publishedDate}))
   }
   if (engine === 'wikipedia') { const lang=isZh(q)?'zh':'en'; const d=await request(`https://${lang}.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${e}&gsrlimit=10&prop=extracts&exintro=1&explaintext=1&format=json`,signal,{json:true}); return Object.values(d.query?.pages||{}).map(x=>({url:`https://${lang}.wikipedia.org/wiki/${encodeURIComponent(x.title.replace(/ /g,'_'))}`,title:x.title,snippet:x.extract})) }
-  if (engine === 'github') { const d=await request(`https://api.github.com/search/repositories?q=${e}&per_page=10`,signal,{json:true,headers:{Accept:'application/vnd.github+json'}}); return (d.items||[]).map(x=>({url:x.html_url,title:x.full_name,snippet:x.description,date:x.updated_at})) }
+  if (engine === 'github') { const d=await requestGithubJson(`https://api.github.com/search/repositories?q=${e}&per_page=10`,o,signal,{Accept:'application/vnd.github+json'}); return (d.items||[]).map(x=>({url:x.html_url,title:x.full_name,snippet:x.description,date:x.updated_at})) }
   if (engine === 'hackernews') { const d=await request(`https://hn.algolia.com/api/v1/search?query=${e}&hitsPerPage=10`,signal,{json:true}); return (d.hits||[]).map(x=>({url:x.url||`https://news.ycombinator.com/item?id=${x.objectID}`,title:x.title||x.story_title,snippet:`${x.points||0} points · ${x.num_comments||0} comments`,date:x.created_at})) }
   if (engine === 'npm') { const d=await request(`https://registry.npmjs.org/-/v1/search?text=${e}&size=10`,signal,{json:true}); return (d.objects||[]).map(x=>({url:x.package.links?.npm||`https://www.npmjs.com/package/${x.package.name}`,title:`${x.package.name} · ${x.package.version}`,snippet:x.package.description,date:x.package.date})) }
   if (engine === 'pypi') { const d=await request(`https://pypi.org/pypi/${encodeURIComponent(q.trim())}/json`,signal,{json:true}); return [{url:d.info.package_url||`https://pypi.org/project/${e}/`,title:`${d.info.name} · ${d.info.version}`,snippet:d.info.summary}] }
@@ -1656,8 +1858,10 @@ async function fetchPublicPage(url,o,signal) {
     for(let i=0;i<4;i++) {
       if(blocked(u.href,o))throw Error('Domain blocked')
       await assertPublicHost(u)
-    const r=await fetch(u.href,{signal:ctrl.signal,redirect:'manual',headers:{'User-Agent':'Mozilla/5.0 (compatible; MagpieFreeSearch/0.14.1; +https://github.com/stanlylove/magpie-free-search)'}})
-      if(r.status>=300&&r.status<400) { const location=r.headers.get('location');await discardResponse(r);if(!location)throw Error('Redirect without Location');u=safeUrl(new URL(location,u).href);continue }
+      const requestTarget=new URL(githubRequestUrl(u.href,o.githubPrefix))
+      if(requestTarget.href!==u.href)await assertPublicHost(requestTarget)
+      const r=await fetch(requestTarget.href,{signal:ctrl.signal,redirect:'manual',headers:{'User-Agent':'Mozilla/5.0 (compatible; MagpieFreeSearch/0.14.2; +https://github.com/stanlylove/magpie-free-search)'}})
+      if(r.status>=300&&r.status<400) { const location=r.headers.get('location');await discardResponse(r);if(!location)throw Error('Redirect without Location');u=safeUrl(restoreGithubUrl(new URL(location,requestTarget).href,o.githubPrefix));continue }
       if(!r.ok) { const error=Object.assign(Error(`HTTP ${r.status}${retryAfterHint(r)}`),{status:r.status,retryAfter:r.headers.get('retry-after')||''});await discardResponse(r);throw error }
       if(Number(r.headers.get('content-length')||0)>1000000) { await discardResponse(r);throw Error('Page too large') }
       if(!TEXT_CONTENT_TYPE.test(r.headers.get('content-type')||'')) { await discardResponse(r);throw Error('Only text pages are supported') }
@@ -1690,7 +1894,7 @@ async function fetchOaText(url, o, signal) {
     for (let i = 0; i < 4; i += 1) {
       if (blocked(u.href, o)) throw Error('Domain blocked')
       await assertPublicHost(u)
-    const r = await fetch(u.href, { signal: ctrl.signal, redirect: 'manual', headers: { 'User-Agent': `Mozilla/5.0 (compatible; MagpieFreeSearch/0.14.1; +https://github.com/stanlylove/magpie-free-search)`, accept: 'text/html,application/xhtml+xml,application/xml,text/plain;q=0.8,*/*;q=0.5' } })
+    const r = await fetch(u.href, { signal: ctrl.signal, redirect: 'manual', headers: { 'User-Agent': `Mozilla/5.0 (compatible; MagpieFreeSearch/0.14.2; +https://github.com/stanlylove/magpie-free-search)`, accept: 'text/html,application/xhtml+xml,application/xml,text/plain;q=0.8,*/*;q=0.5' } })
       if (r.status >= 300 && r.status < 400) {
         const location = r.headers.get('location')
         await discardResponse(r)
@@ -2386,6 +2590,11 @@ export const FreeSearchPlugin = async (_input, options) => {
         }
         return output({documents:pages,results})
       },
+    }),
+    file_search: tool({
+      description:'免费搜索（Free Search）：按关键词或正则搜索本地文本文件（只读、不联网）；自动跳过隐藏文件、依赖目录、敏感文件、二进制与超大文件。',
+      args:{query:S.string(),path:S.string().optional(),glob:S.string().optional(),regex:S.boolean().optional(),caseSensitive:S.boolean().optional(),maxResults:S.number().optional(),contextLines:S.number().optional()},
+      async execute({query,path,glob,regex,caseSensitive,maxResults,contextLines},ctx){return output(await searchLocalFiles({query,path,glob,regex,caseSensitive,maxResults,contextLines,signal:ctx.abort}))},
     }),
     video_search: tool({description:'免费搜索（Free Search）：从 Bing Videos 或 DuckDuckGo Videos 查找视频，支持自动回退。',args:{query:S.string(),source:S.enum(['auto','bing','ddg']).optional()},async execute({query,source},ctx){const d=await getVideos(query,ctx.abort,source||'auto');return output({...d,results:clean(d.results,o,d.engine)})} }),
     weather: tool({description:'免费搜索（Free Search）：查询当前天气和最多七天预报，数据来自 Open-Meteo，无需 API 密钥。',args:{city:S.string(),days:S.number().optional()},async execute({city,days},ctx){return output(await getWeather(city,days,ctx.abort))} }),

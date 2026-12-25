@@ -1,10 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
-import { assessResultQuality, classifyFailure, effectiveMaxEngines, effectiveMinSources, effectiveSearchBudgetMs, ensurePluginMcp, FreeSearchPlugin, normalizeMultiMaxResults, pluginStillEnabled, profileWantsMulti, removePluginMcp } from './index.mjs'
+import { assessResultQuality, classifyFailure, effectiveMaxEngines, effectiveMinSources, effectiveSearchBudgetMs, ensurePluginMcp, FreeSearchPlugin, githubRequestUrl, normalizeGithubPrefix, normalizeMultiMaxResults, pluginStillEnabled, profileWantsMulti, removePluginMcp, restoreGithubUrl } from './index.mjs'
 
 const context = () => ({ abort: new AbortController().signal })
 const json = value => new Response(JSON.stringify(value), { status: 200, headers: { 'content-type': 'application/json' } })
@@ -20,7 +20,7 @@ test('Magpie 只声明 settings 面板，不注册独立插件页面', () => {
   assert.match(p.magpie.summary.zh, /21/)
   assert.ok(Buffer.byteLength(p.magpie.summary.zh, 'utf8') <= 300)
   assert.ok(p.magpie.summary.en)
-  assert.equal(p.version, '0.14.1')
+  assert.equal(p.version, '0.14.2')
   assert.equal(p.magpie.panels[0].slot, 'settings')
   assert.equal(p.magpie.panels[0].file, 'page/index.html')
   assert.equal(p.magpie.page, undefined)
@@ -74,8 +74,8 @@ test('Tavily HTTP 432 归类为额度耗尽，而不是未知失败', () => {
 
 test('工具注册、定向搜索与缓存命中', async () => {
   const { tool } = await FreeSearchPlugin({}, { enabled: ['npm'], mode: 'npm', extraTools:true })
-  assert.equal(Object.keys(tool).length, 13)
-  for (const id of ['web_search','advanced_search','multi_search','platform_search','domain_search','web_fetch','research','free_search_test','cache_search','video_search','weather','scholar_fulltext','scholar_citations'])
+  assert.equal(Object.keys(tool).length, 14)
+  for (const id of ['web_search','advanced_search','multi_search','platform_search','domain_search','web_fetch','research','free_search_test','cache_search','file_search','video_search','weather','scholar_fulltext','scholar_citations'])
     assert.match(tool[id].description, /^免费搜索（Free Search）：/, id)
   assert.match(tool.web_fetch.description, /私网/)
   assert.deepEqual(tool.web_search.args.required,['query'])
@@ -1075,15 +1075,15 @@ test('扩展工具可单独关闭，未勾选的工具不会注册', async () =>
   assert.equal(tool.weather,undefined)
   assert.equal(tool.video_search,undefined)
   assert.ok(tool.web_search)
-  assert.equal(Object.keys(tool).length,11)
+  assert.equal(Object.keys(tool).length,12)
 })
 
-test('工具箱模式用 extra_search 收敛 10 个长尾工具并校验参数', async () => {
+test('工具箱模式用 extra_search 收敛 11 个长尾工具并校验参数', async () => {
   const { tool } = await FreeSearchPlugin({}, { enabled:['npm'], mode:'npm', extraTools:true, toolbox:true })
   assert.deepEqual(Object.keys(tool).sort(), ['advanced_search','extra_search','web_fetch','web_search'])
-  for (const id of ['weather','video_search','domain_search','multi_search','research','cache_search','platform_search','free_search_test','scholar_fulltext','scholar_citations'])
+  for (const id of ['weather','video_search','domain_search','multi_search','research','cache_search','file_search','platform_search','free_search_test','scholar_fulltext','scholar_citations'])
     assert.equal(tool[id], undefined, id)
-  assert.deepEqual(tool.extra_search.args.properties.mode.enum, ['weather','video','domain','multi','research','cache','platform','diagnose','paper','citations'])
+  assert.deepEqual(tool.extra_search.args.properties.mode.enum, ['weather','video','domain','multi','research','cache','file','platform','diagnose','paper','citations'])
   assert.match(tool.extra_search.description, /^免费搜索（Free Search）：/)
   assert.match(tool.extra_search.description, /weather: /)
   await assert.rejects(tool.extra_search.execute({ mode:'weather', args:{} }, context()), /missing required argument "city".*Retry with args matching this schema/s)
@@ -1102,7 +1102,7 @@ test('工具箱模式遵守 disabledTools，全部关闭时不注册 extra_searc
   assert.ok(!partial.tool.extra_search.args.properties.mode.enum.includes('weather'))
   assert.ok(!partial.tool.extra_search.args.properties.mode.enum.includes('video'))
   assert.ok(partial.tool.extra_search.args.properties.mode.enum.includes('research'))
-  const boxed = ['weather','video_search','domain_search','multi_search','research','cache_search','platform_search','free_search_test','scholar_fulltext','scholar_citations']
+  const boxed = ['weather','video_search','domain_search','multi_search','research','cache_search','file_search','platform_search','free_search_test','scholar_fulltext','scholar_citations']
   const allOff = await FreeSearchPlugin({}, { enabled:['npm'], mode:'npm', extraTools:true, toolbox:true, disabledTools:boxed })
   assert.equal(allOff.tool.extra_search, undefined)
   assert.deepEqual(Object.keys(allOff.tool).sort(), ['advanced_search','web_fetch','web_search'])
@@ -1836,4 +1836,112 @@ test('free_search_test 汇总各已启用来源的成败诊断', async () => {
     assert.match(pypi.detail, /HTTP 503/)
     assert.equal(pypiCalls, 2)
   })
+})
+
+test('file_search 只读搜索本地文本文件并跳过隐藏、依赖、敏感、二进制与大文件', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'mfs-fs-'))
+  try {
+    mkdirSync(join(dir, 'src'), { recursive: true })
+    mkdirSync(join(dir, 'node_modules', 'pkg'), { recursive: true })
+    writeFileSync(join(dir, 'src', 'app.js'), 'const before = 1\nconst needle = "hello"\nconst after = 2\n')
+    writeFileSync(join(dir, '.hidden.txt'), 'needle hidden\n')
+    writeFileSync(join(dir, 'node_modules', 'pkg', 'index.js'), 'needle dependency\n')
+    writeFileSync(join(dir, 'credentials.json'), 'needle secret\n')
+    writeFileSync(join(dir, 'secret.pem'), 'needle key\n')
+    writeFileSync(join(dir, 'data.bin'), Buffer.from('needle\u0000binary'))
+    writeFileSync(join(dir, 'huge.txt'), `needle ${'x'.repeat(1024 * 1024 + 10)}`)
+    const { tool } = await FreeSearchPlugin({}, { enabled:['npm'], mode:'npm', extraTools:true })
+    const result = JSON.parse(await tool.file_search.execute({ query:'needle', path:dir }, context()))
+    assert.equal(result.root, dir)
+    assert.equal(result.query, 'needle')
+    assert.equal(result.matches.length, 1)
+    assert.equal(result.matches[0].path, 'src/app.js')
+    assert.equal(result.matches[0].line, 2)
+    assert.match(result.matches[0].text, /needle/)
+    assert.deepEqual(result.matches[0].context.map(x => x.line), [1, 3])
+    assert.equal(result.truncated, false)
+    assert.ok(result.filesScanned >= 1)
+    await assert.rejects(tool.file_search.execute({ query:'   ', path:dir }, context()), /query is required/)
+    await assert.rejects(tool.file_search.execute({ query:'needle', path:join(dir, 'missing') }, context()), /path not found/)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('file_search 支持 glob、正则、大小写、结果上限与工具箱调用', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'mfs-fs2-'))
+  try {
+    mkdirSync(join(dir, 'docs'), { recursive: true })
+    writeFileSync(join(dir, 'docs', 'a.md'), 'Alpha Token\nsecond\nThird\n')
+    writeFileSync(join(dir, 'src.js'), 'token lowercase\ntoken again\n')
+    const { tool } = await FreeSearchPlugin({}, { enabled:['npm'], mode:'npm', extraTools:true })
+    const globbed = JSON.parse(await tool.file_search.execute({ query:'token', path:dir, glob:'*.md', contextLines:0 }, context()))
+    assert.deepEqual(globbed.matches.map(x => x.path), ['docs/a.md'])
+    assert.deepEqual(globbed.matches[0].context, [])
+    const regex = JSON.parse(await tool.file_search.execute({ query:'to?ken', path:dir, regex:true, caseSensitive:true }, context()))
+    assert.deepEqual(regex.matches.map(x => `${x.path}:${x.line}`), ['src.js:1', 'src.js:2'])
+    const limited = JSON.parse(await tool.file_search.execute({ query:'token', path:dir, maxResults:1 }, context()))
+    assert.equal(limited.matches.length, 1)
+    assert.equal(limited.truncated, true)
+    await assert.rejects(tool.file_search.execute({ query:'(', path:dir, regex:true }, context()), /invalid regular expression/)
+    const boxedPlugin = await FreeSearchPlugin({}, { enabled:['npm'], mode:'npm', extraTools:true, toolbox:true })
+    const boxed = JSON.parse(await boxedPlugin.tool.extra_search.execute({ mode:'file', args:{ query:'Alpha', path:dir, glob:'*.md' } }, context()))
+    assert.equal(boxed.matches[0].path, 'docs/a.md')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('GitHub 前缀代理仅重写白名单 https 地址并还原原始链接', () => {
+  assert.equal(normalizeGithubPrefix('https://gh-proxy.org'), 'https://gh-proxy.org/')
+  assert.equal(normalizeGithubPrefix('https://gh-proxy.org/base'), 'https://gh-proxy.org/base/')
+  assert.equal(normalizeGithubPrefix('http://gh-proxy.org/'), '')
+  assert.equal(normalizeGithubPrefix('https://user:pw@gh-proxy.org/'), '')
+  assert.equal(normalizeGithubPrefix('https://gh-proxy.org/?x=1'), '')
+  assert.equal(normalizeGithubPrefix('https://gh-proxy.org/#hash'), '')
+  assert.equal(normalizeGithubPrefix(''), '')
+  const prefix = 'https://gh-proxy.org/'
+  assert.equal(githubRequestUrl('https://api.github.com/search/repositories?q=x', prefix), 'https://gh-proxy.org/https://api.github.com/search/repositories?q=x')
+  assert.equal(githubRequestUrl('https://example.com/search?q=x', prefix), 'https://example.com/search?q=x')
+  assert.equal(githubRequestUrl('http://api.github.com/search/repositories?q=x', prefix), 'http://api.github.com/search/repositories?q=x')
+  assert.equal(githubRequestUrl('https://api.github.com/search/repositories?q=x', ''), 'https://api.github.com/search/repositories?q=x')
+  assert.equal(restoreGithubUrl('https://gh-proxy.org/https://api.github.com/search/repositories?q=x', prefix), 'https://api.github.com/search/repositories?q=x')
+  assert.equal(restoreGithubUrl('https://gh-proxy.org/https://evil.example/x', prefix), 'https://gh-proxy.org/https://evil.example/x')
+})
+
+test('platform_search 的 GitHub 查询走前缀代理，非法前缀回退直连', async () => {
+  const prefix = 'https://93.184.216.34/'
+  const seen = []
+  await withFetch(async url => {
+    seen.push(String(url))
+    return json({ items:[{ html_url:'https://github.com/example/proxied', full_name:'example/proxied', description:'repo' }] })
+  }, async () => {
+    const { tool } = await FreeSearchPlugin({}, { enabled:['github'], mode:'github', extraTools:true, githubPrefix:prefix })
+    const r = JSON.parse(await tool.platform_search.execute({ query:'proxy test', platform:'github' }, context()))
+    assert.equal(r.results[0].url, 'https://github.com/example/proxied')
+  })
+  assert.equal(seen.length, 1)
+  assert.ok(seen[0].startsWith(`${prefix}https://api.github.com/search/repositories?q=proxy%20test`), seen[0])
+  seen.length = 0
+  await withFetch(async url => {
+    seen.push(String(url))
+    return json({ items:[] })
+  }, async () => {
+    const { tool } = await FreeSearchPlugin({}, { enabled:['github'], mode:'github', extraTools:true, githubPrefix:'http://93.184.216.34/' })
+    await tool.platform_search.execute({ query:'direct test', platform:'github' }, context())
+  })
+  assert.equal(seen.length, 1)
+  assert.ok(seen[0].startsWith('https://api.github.com/search/repositories?q=direct%20test'), seen[0])
+})
+
+test('设置页提供 GitHub 前缀代理与本地文件搜索选项', () => {
+  const html = readFileSync(new URL('./page/index.html', import.meta.url), 'utf8')
+  const js = readFileSync(new URL('./page/app.js', import.meta.url), 'utf8')
+  assert.match(html, /id="githubPrefix"/)
+  assert.match(html, /GitHub 前缀代理/)
+  assert.match(js, /\['file_search','本地文件搜索'/)
+  assert.match(js, /githubPrefix:''/)
+  assert.match(js, /githubPrefix: \$\('githubPrefix'\)\.value/)
+  assert.match(js, /'yuanbaoSite','githubPrefix'\]\) next\[id\] = \$\(id\)\.value\.trim\(\)/)
+  assert.match(js, /next\.githubPrefix = `\$\{prefix\.origin\}/)
 })

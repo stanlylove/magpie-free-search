@@ -21,6 +21,7 @@
     ['research','研究','搜索并抓取最多 3 个页面，生成证据包'],
     ['free_search_test','引擎诊断','对已启用引擎发起真实测试请求'],
     ['cache_search','缓存检索','搜索本进程缓存的结果和正文'],
+    ['file_search','本地文件搜索','只读搜索本地文本文件，支持关键词或正则'],
     ['video_search','视频搜索','Bing Videos 与 DuckDuckGo Videos'],
     ['weather','天气','Open-Meteo 当前天气和最多 7 天预报'],
     ['scholar_fulltext','学术全文','按 DOI、URL 或检索词抓取开放获取全文'],
@@ -42,6 +43,7 @@
     cache:true,
     cacheMinutes:5,
     extract:'off',
+    githubPrefix:'',
     maxResults:8,
     multiMaxEngines:0,
     multiMinSources:0,
@@ -115,6 +117,7 @@
     cacheMinutes: $('cacheMinutes').value,
     cache: $('cache').checked,
     extract: $('extract').checked ? 'simple' : 'off',
+    githubPrefix: $('githubPrefix').value,
     deepseekMinScore: $('deepseekMinScore').value,
     blockedDomains: $('blockedDomains').value,
     multiMaxEngines: $('multiMaxEngines').value,
@@ -187,7 +190,7 @@
     setupFilter('scholarFilter', 'scholarFilterClear', 'scholarFilterCount', 'scholarFilterEmpty', 'scholar')
     setupFilter('keyedFilter', 'keyedFilterClear', 'keyedFilterCount', 'keyedFilterEmpty', 'keyed')
     const render = value => {
-      for (const id of ['mode','searchProfile','safeSearch','cacheMinutes','maxResults','searchBudgetMs','bingMarket','multiMaxEngines','multiMinSources','multiMaxResults','deepseekSnippetMax','deepseekSnippetBudget','deepseekMinScore','searxngUrl','tavilyBaseUrl','perplexityBaseUrl','perplexityModel','deepseekBaseUrl','zhipuSearchEngine','metasoScope','yuanbaoMode','yuanbaoSite']) $(id).value = value[id] ?? ''
+      for (const id of ['mode','searchProfile','safeSearch','cacheMinutes','maxResults','searchBudgetMs','bingMarket','multiMaxEngines','multiMinSources','multiMaxResults','deepseekSnippetMax','deepseekSnippetBudget','deepseekMinScore','searxngUrl','tavilyBaseUrl','perplexityBaseUrl','perplexityModel','deepseekBaseUrl','zhipuSearchEngine','metasoScope','yuanbaoMode','yuanbaoSite','githubPrefix']) $(id).value = value[id] ?? ''
       if (!['off','fast','balanced','deep'].includes($('searchProfile').value)) $('searchProfile').value = 'off'
       const list = id => Array.isArray(value[id]) ? value[id] : defaults[id]
       for (const id of ['zhPool','enPool','fallback','blockedDomains']) $(id).value = list(id).join(', ')
@@ -224,7 +227,7 @@
       status('正在保存…', 'info')
       try {
         const next = { ...o }
-        for (const id of ['mode','searchProfile','safeSearch','bingMarket','searxngUrl','tavilyBaseUrl','perplexityBaseUrl','perplexityModel','deepseekBaseUrl','zhipuSearchEngine','metasoScope','yuanbaoSite']) next[id] = $(id).value.trim()
+        for (const id of ['mode','searchProfile','safeSearch','bingMarket','searxngUrl','tavilyBaseUrl','perplexityBaseUrl','perplexityModel','deepseekBaseUrl','zhipuSearchEngine','metasoScope','yuanbaoSite','githubPrefix']) next[id] = $(id).value.trim()
         const cacheMinutesValue = $('cacheMinutes').value.trim()
         next.cacheMinutes = cacheMinutesValue === '' ? '' : Number(cacheMinutesValue)
         for (const id of ['maxResults','searchBudgetMs','multiMaxEngines','multiMinSources','multiMaxResults','deepseekSnippetMax','deepseekSnippetBudget','deepseekMinScore']) next[id] = Number($(id).value)
@@ -261,6 +264,13 @@
           let endpoint
           try { endpoint = new URL(next.deepseekBaseUrl) } catch { throw new Error('DeepSeek 端点格式无效') }
           if (!['http:','https:'].includes(endpoint.protocol) || endpoint.username || endpoint.password) throw new Error('DeepSeek 端点必须是无凭据的 http(s) 地址')
+        }
+        if (next.githubPrefix) {
+          let prefix
+          try { prefix = new URL(next.githubPrefix) } catch { throw new Error('GitHub 前缀代理格式无效') }
+          if (prefix.protocol !== 'https:' || prefix.username || prefix.password || prefix.search || prefix.hash || !prefix.hostname) throw new Error('GitHub 前缀代理只支持无凭据、无查询参数的 https 地址，例如 https://gh-proxy.org/')
+          if (prefix.hostname === 'localhost' || prefix.hostname.endsWith('.localhost') || prefix.hostname.endsWith('.local') || prefix.hostname.endsWith('.internal') || /^(127\.|10\.|192\.168\.|169\.254\.|172\.(?:1[6-9]|2\d|3[01])\.)/i.test(prefix.hostname) || prefix.hostname === '[::1]' || prefix.hostname === '[::]') throw new Error('GitHub 前缀代理必须使用公网 https 地址')
+          next.githubPrefix = `${prefix.origin}${prefix.pathname.endsWith('/') ? prefix.pathname : `${prefix.pathname}/`}`
         }
         await magpie.options.set(next)
         Object.assign(o, next)

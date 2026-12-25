@@ -205,6 +205,11 @@
         <details>
           <summary>展开实例、端点与引擎参数</summary>
           <div class="row">
+            <label class="label" for="githubPrefix">GitHub 前缀代理</label>
+            <div class="control"><input id="githubPrefix" placeholder="https://gh-proxy.org/"></div>
+            <small class="hint">低频可选：仅用于 GitHub 查询与 web_fetch / research 抓取（api.github.com、raw.githubusercontent.com、github.com）。只接受无凭据、无查询参数的 https 前缀，留空关闭；启用后请求会经过该代理，请只在信任代理时启用。</small>
+          </div>
+          <div class="row">
             <label class="label" for="searxngUrl">SearXNG 实例</label>
             <div class="control"><input id="searxngUrl" placeholder="https://your-searxng.example"></div>
             <small class="hint">必须能从 Magpie 宿主访问，并返回 JSON 搜索格式。</small>
@@ -309,7 +314,7 @@
           <input id="toolbox" type="checkbox">
           <span class="label">
             <strong>工具箱模式（extra_search）</strong>
-            <small class="hint">把 10 个长尾工具收进一个 extra_search 工具，减少工具数量；web_search、advanced_search、web_fetch 保持独立。</small>
+            <small class="hint">把 11 个长尾工具收进一个 extra_search 工具，减少工具数量；web_search、advanced_search、web_fetch 保持独立。</small>
           </span>
         </label>
         <details>
