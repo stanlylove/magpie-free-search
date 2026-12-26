@@ -2,6 +2,27 @@
 
 本项目的插件版本、Git 标签和 GitHub Release 使用同一个版本号。每条记录同时标注本次同步的上游 `DDDMUC/dsh-free-search` 版本与提交，便于核对移植范围。
 
+## 0.15.1 — 2026-12-26
+
+上游基线：`DDDMUC/dsh-free-search` `1.5.2`（提交 `3ea792e`，仅上游版本号变更；功能代码基线为此前已同步的 `1a361da`）
+
+### 修复
+
+- 修复 Magpie 宿主加载器报 `TypeError: signal.addEventListener is not a function`（`index.mjs` 的 `runWithSignalAbort`）：宿主 `servers(mod)` 在模块缺少默认导出时会把所有函数导出都当作插件入口，以 `(input, options)` 调用；`0.15.0` 顶层导出的 `runWithSignalAbort(startFn, signal)` 因此收到 `options` 而非 `AbortSignal`。
+- 模块顶层现在只导出 `FreeSearchPlugin` 一个函数入口，其余 18 个辅助函数改为模块内声明并集中在非函数的 `internals` 导出中；同时新增 `export default { id: 'magpie-free-search-port', server: FreeSearchPlugin }`，宿主优先通过 `default.server` 加载，不再遍历并误调用辅助导出（也消除了 `ensurePluginMcp` / `removePluginMcp` 等在加载阶段被误调用带来的副作用）。
+- `runWithSignalAbort` 增加防御：`startFn` 非函数时返回已解析 Promise；`signal` 缺失或缺少 `addEventListener` 时直接执行 `startFn`，不再抛错；清理监听时容错缺少 `removeEventListener` 的 signal。
+
+### 同步结论
+
+- 上游 `1.5.2` 相对已同步的 `1a361da` 仅改动 `package.json` 与 `lib/client.js` 的版本号（1.5.1 → 1.5.2），无功能代码变化，无需移植。
+- 插件版本与 UA 同步升级为 `0.15.1`。
+
+### 验证
+
+- `node --check index.mjs`、`node --check page/app.js`、`node --check test.mjs`：通过。
+- `node --test test.mjs`：145 项全部通过，0 失败；新增导出面检查（顶层函数导出仅 `FreeSearchPlugin`、`default` 指向该入口、复刻宿主 `servers(mod)` 只返回 1 个入口）与 `runWithSignalAbort` 非 AbortSignal 参数容错用例。
+- 全部网络测试使用 mock `fetch`，未调用真实供应商；未在 Magpie GUI 中逐项实测，需在 Magpie 中更新插件后生效。
+
 ## 0.15.0 — 2026-12-26
 
 上游基线：`DDDMUC/dsh-free-search` `1.5.1`（提交 `01a28c7`），并移植其后的 `1a361da`

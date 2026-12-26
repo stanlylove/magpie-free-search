@@ -4,7 +4,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
-import { assessResultQuality, classifyFailure, effectiveAttemptTimeoutMs, effectiveMaxEngines, effectiveMinSources, effectiveSearchBudgetMs, ensurePluginMcp, FreeSearchPlugin, githubRequestUrl, minimalExtractEnv, normalizeEngineTimeoutMs, normalizeGithubPrefix, normalizeMultiMaxResults, pluginStillEnabled, profileWantsMulti, removePluginMcp, restoreGithubUrl, runExtractCli, runWithSignalAbort } from './index.mjs'
+import { FreeSearchPlugin, internals } from './index.mjs'
+const { assessResultQuality, classifyFailure, effectiveAttemptTimeoutMs, effectiveMaxEngines, effectiveMinSources, effectiveSearchBudgetMs, ensurePluginMcp, githubRequestUrl, minimalExtractEnv, normalizeEngineTimeoutMs, normalizeGithubPrefix, normalizeMultiMaxResults, pluginStillEnabled, profileWantsMulti, removePluginMcp, restoreGithubUrl, runExtractCli, runWithSignalAbort } = internals
 
 const context = () => ({ abort: new AbortController().signal })
 const json = value => new Response(JSON.stringify(value), { status: 200, headers: { 'content-type': 'application/json' } })
@@ -20,7 +21,7 @@ test('Magpie 只声明 settings 面板，不注册独立插件页面', () => {
   assert.match(p.magpie.summary.zh, /21/)
   assert.ok(Buffer.byteLength(p.magpie.summary.zh, 'utf8') <= 300)
   assert.ok(p.magpie.summary.en)
-  assert.equal(p.version, '0.15.0')
+  assert.equal(p.version, '0.15.1')
   assert.equal(p.magpie.panels[0].slot, 'settings')
   assert.equal(p.magpie.panels[0].file, 'page/index.html')
   assert.equal(p.magpie.page, undefined)
@@ -2251,4 +2252,46 @@ test('Multi 中单个挂起引擎按尝试超时退出并保留其他已完成�
     assert.ok(r.failures.some(x => /github: timed out after 0\.5s/.test(x)))
   })
   assert.equal(githubCalls, 1)
+})
+
+test('模块仅导出 FreeSearchPlugin 一个函数入口，宿主加载器不会误调用辅助函数', async () => {
+  const mod = await import('./index.mjs')
+  const fnExports = Object.entries(mod).filter(([, value]) => typeof value === 'function').map(([key]) => key)
+  assert.deepEqual(fnExports, ['FreeSearchPlugin'])
+  assert.equal(mod.default.id, 'magpie-free-search-port')
+  assert.equal(mod.default.server, mod.FreeSearchPlugin)
+  assert.equal(typeof mod.internals, 'object')
+  assert.equal(typeof mod.internals.runWithSignalAbort, 'function')
+  // 复刻 Magpie 宿主 host-*.js 的 servers(mod) 选择逻辑。
+  const servers = m => {
+    const d = m.default
+    if (d && typeof d === 'object' && ('server' in d || 'id' in d || 'tui' in d)) return typeof d.server === 'function' ? [d.server] : []
+    const seen = new Set(), out = []
+    for (const v of Object.values(m)) {
+      if (seen.has(v)) continue
+      seen.add(v)
+      if (typeof v === 'function') out.push(v)
+      else if (v && typeof v === 'object' && typeof v.server === 'function') out.push(v.server)
+    }
+    return out
+  }
+  const fns = servers(mod)
+  assert.equal(fns.length, 1)
+  assert.equal(fns[0], mod.FreeSearchPlugin)
+  const saved = process.env.NODE_TEST_CONTEXT
+  process.env.NODE_TEST_CONTEXT = saved || 'test'
+  try {
+    const result = await fns[0]({}, { extraTools: false })
+    assert.equal(typeof result.search, 'object')
+    assert.equal(result.tool, undefined)
+  } finally {
+    if (saved === undefined) delete process.env.NODE_TEST_CONTEXT
+    else process.env.NODE_TEST_CONTEXT = saved
+  }
+})
+
+test('runWithSignalAbort 收到非 AbortSignal 参数时不抛错并直接执行', async () => {
+  assert.equal(await runWithSignalAbort(() => 42, { extraTools: false }), 42)
+  assert.equal(await runWithSignalAbort(() => 7, null), 7)
+  assert.equal(await runWithSignalAbort({ not: 'a function' }, { extraTools: false }), undefined)
 })

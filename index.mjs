@@ -157,7 +157,7 @@ const DEFAULTS = {
   extraTools: false,
   toolbox: false,
 }
-const UA = 'magpie-free-search-port/0.15.0 (+https://github.com/stanlylove/magpie-free-search)'
+const UA = 'magpie-free-search-port/0.15.1 (+https://github.com/stanlylove/magpie-free-search)'
 const memory = new Map(), cooling = new Map(), documents = new Map()
 // Magpie accepts JSON Schema directly. Avoid Bun's implicit network install of
 // @opencode-ai/plugin when loading an unpacked local folder (20s host deadline).
@@ -197,18 +197,18 @@ const normalizeSearchProfile = value => {
   return SEARCH_PROFILES.includes(profile) ? profile : 'off'
 }
 const tierOf = profile => SEARCH_TIERS[normalizeSearchProfile(profile)] ?? SEARCH_TIERS.off
-export const profileWantsMulti = profile => tierOf(profile).multi === true
-export const effectiveMaxEngines = (configuredMax, profile) => {
+const profileWantsMulti = profile => tierOf(profile).multi === true
+const effectiveMaxEngines = (configuredMax, profile) => {
   const configured = Number(configuredMax)
   if (Number.isFinite(configured) && configured > 0) return Math.floor(configured)
   return tierOf(profile).maxEngines
 }
-export const effectiveMinSources = (configuredMin, profile) => {
+const effectiveMinSources = (configuredMin, profile) => {
   const configured = Number(configuredMin)
   if (Number.isFinite(configured) && configured > 0) return Math.floor(configured)
   return tierOf(profile).minSources
 }
-export const normalizeMultiMaxResults = value => {
+const normalizeMultiMaxResults = value => {
   const n = Math.floor(Number(value))
   if (!Number.isFinite(n) || n < 1) return MULTI_RESULTS_DEFAULT
   return Math.min(n, MULTI_RESULTS_MAX)
@@ -220,19 +220,19 @@ const normalizeSearchBudgetMs = value => {
   if (!Number.isFinite(n) || n <= 0) return 0
   return Math.min(Math.max(Math.round(n), SEARCH_BUDGET_MIN_MS), SEARCH_BUDGET_MAX_MS)
 }
-export const effectiveSearchBudgetMs = (configured, profile) => {
+const effectiveSearchBudgetMs = (configured, profile) => {
   const ms = normalizeSearchBudgetMs(configured)
   return ms > 0 ? ms : tierOf(profile).budgetMs
 }
 // 0 / 空 / 非数字 / 负数 = 自动；正数夹在 1s..60s 并取整。
-export const normalizeEngineTimeoutMs = value => {
+const normalizeEngineTimeoutMs = value => {
   if (value === null || value === undefined || value === '') return 0
   const n = Number(value)
   if (!Number.isFinite(n) || n <= 0) return 0
   return Math.min(Math.max(Math.round(n), ENGINE_TIMEOUT_MIN_MS), ENGINE_TIMEOUT_MAX_MS)
 }
 // 单引擎单次尝试超时上限（ms），永不超过总预算；0 = 自动（总预算一半，最多 10 秒）。
-export const effectiveAttemptTimeoutMs = ({ engineTimeoutMs = 0, budgetMs = 30000 } = {}) => {
+const effectiveAttemptTimeoutMs = ({ engineTimeoutMs = 0, budgetMs = 30000 } = {}) => {
   const budget = Number(budgetMs) > 0 ? Number(budgetMs) : 30000
   const explicit = normalizeEngineTimeoutMs(engineTimeoutMs)
   const cap = explicit > 0 ? explicit : Math.min(ENGINE_TIMEOUT_AUTO_MAX_MS, Math.floor(budget / 2))
@@ -266,7 +266,7 @@ function qualitySourceText(source) {
   try { decoded = decodeURIComponent(String(source?.url ?? '')) } catch { decoded = String(source?.url ?? '') }
   return `${String(source?.title ?? '')} ${String(source?.snippet ?? '')} ${String(source?.url ?? '')} ${decoded}`.normalize('NFKC').toLowerCase()
 }
-export function assessResultQuality({ query = '', sources = [] } = {}) {
+function assessResultQuality({ query = '', sources = [] } = {}) {
   const list = Array.isArray(sources) ? sources.filter(source => source && typeof source === 'object') : []
   const terms = queryTerms(query)
   if (list.length === 0) return { level: 'low', score: 0, reasons: ['empty'], lowConfidence: true, coverage: 0, matchedTerms: 0, totalTerms: terms.length, uniqueUrls: 0, sourceCount: 0 }
@@ -341,7 +341,7 @@ const FAILURE_AUTH = /api key is invalid|invalid api key|key is invalid|unauthor
 const FAILURE_BOT = /anti-bot|captcha|unusual traffic|robot check|bot wall|bot-wall/
 const FAILURE_TRANSIENT = /\b429\b|rate limit|too many requests|overloaded|slow down|http 5\d\d|timeout|timed out|aborted|abort|fetch failed|econn|network|socket/
 const FAILURE_RESPONSE = /invalid json|unexpected|parse|empty response|no results|returned 0 results|schema|missing .*field|malformed/
-export function classifyFailure(error) {
+function classifyFailure(error) {
   if (error && typeof error === 'object' && FAILURE_CLASSES.includes(error.failureClass)) return error.failureClass
   const message = error instanceof Error ? error.message : String(error)
   const m = message.toLowerCase()
@@ -430,7 +430,7 @@ function safeUrl(raw) {
 // #249: optional GitHub-only URL-prefix proxy (for example https://gh-proxy.org/).
 // Only a clean https origin+path is accepted; anything else disables the proxy.
 const GITHUB_PREFIX_HOSTS = new Set(['api.github.com', 'raw.githubusercontent.com', 'github.com'])
-export function normalizeGithubPrefix(value) {
+function normalizeGithubPrefix(value) {
   const raw = String(value ?? '').trim()
   if (!raw) return ''
   let url
@@ -442,14 +442,14 @@ export function normalizeGithubPrefix(value) {
 function isGithubTarget(url) {
   return url.protocol === 'https:' && !url.username && !url.password && !url.port && GITHUB_PREFIX_HOSTS.has(url.hostname.toLowerCase())
 }
-export function githubRequestUrl(url, prefix = '') {
+function githubRequestUrl(url, prefix = '') {
   const clean = normalizeGithubPrefix(prefix)
   if (!clean) return url
   let target
   try { target = new URL(url) } catch { return url }
   return isGithubTarget(target) ? `${clean}${target.toString()}` : url
 }
-export function restoreGithubUrl(url, prefix = '') {
+function restoreGithubUrl(url, prefix = '') {
   const raw = String(url ?? '')
   const clean = normalizeGithubPrefix(prefix)
   if (!clean || !raw.startsWith(clean)) return raw
@@ -1023,7 +1023,7 @@ const EXTRACT_CLI_TIMEOUT_MS = 15000
 const EXTRACT_CLI_MAX_BUFFER = 8 * 1024 * 1024
 // 子进程只继承启动所需的最小环境变量；宿主凭据、代理设置等留在父进程。
 const EXTRACT_CLI_ENV_NAMES = new Set(['PATH','TEMP','TMP','TMPDIR','HOME','USERPROFILE','SYSTEMROOT','SYSTEMDRIVE','WINDIR','COMSPEC','PATHEXT','LANG','LC_ALL','LC_CTYPE'])
-export function minimalExtractEnv(source = process.env) {
+function minimalExtractEnv(source = process.env) {
   const env = {}
   for (const [name, value] of Object.entries(source ?? {})) {
     if (value === undefined) continue
@@ -1049,7 +1049,7 @@ function classifyExtractCliError(error, signal, timedOut = false) {
  * Returns { ok: true, text } or { ok: false, reason, ... } so the caller can fall
  * back to the built-in extractor instead of failing the page fetch.
  */
-export function runExtractCli({
+function runExtractCli({
   command,
   args = [],
   html = '',
@@ -1999,7 +1999,7 @@ async function fetchPublicPage(url,o,signal) {
       await assertPublicHost(u)
       const requestTarget=new URL(githubRequestUrl(u.href,o.githubPrefix))
       if(requestTarget.href!==u.href)await assertPublicHost(requestTarget)
-      const r=await fetch(requestTarget.href,{signal:ctrl.signal,redirect:'manual',headers:{'User-Agent':'Mozilla/5.0 (compatible; MagpieFreeSearch/0.15.0; +https://github.com/stanlylove/magpie-free-search)'}})
+      const r=await fetch(requestTarget.href,{signal:ctrl.signal,redirect:'manual',headers:{'User-Agent':'Mozilla/5.0 (compatible; MagpieFreeSearch/0.15.1; +https://github.com/stanlylove/magpie-free-search)'}})
       if(r.status>=300&&r.status<400) { const location=r.headers.get('location');await discardResponse(r);if(!location)throw Error('Redirect without Location');u=safeUrl(restoreGithubUrl(new URL(location,requestTarget).href,o.githubPrefix));continue }
       if(!r.ok) { const error=Object.assign(Error(`HTTP ${r.status}${retryAfterHint(r)}`),{status:r.status,retryAfter:r.headers.get('retry-after')||''});await discardResponse(r);throw error }
       if(Number(r.headers.get('content-length')||0)>1000000) { await discardResponse(r);throw Error('Page too large') }
@@ -2041,7 +2041,7 @@ async function fetchOaText(url, o, signal) {
     for (let i = 0; i < 4; i += 1) {
       if (blocked(u.href, o)) throw Error('Domain blocked')
       await assertPublicHost(u)
-    const r = await fetch(u.href, { signal: ctrl.signal, redirect: 'manual', headers: { 'User-Agent': `Mozilla/5.0 (compatible; MagpieFreeSearch/0.15.0; +https://github.com/stanlylove/magpie-free-search)`, accept: 'text/html,application/xhtml+xml,application/xml,text/plain;q=0.8,*/*;q=0.5' } })
+    const r = await fetch(u.href, { signal: ctrl.signal, redirect: 'manual', headers: { 'User-Agent': `Mozilla/5.0 (compatible; MagpieFreeSearch/0.15.1; +https://github.com/stanlylove/magpie-free-search)`, accept: 'text/html,application/xhtml+xml,application/xml,text/plain;q=0.8,*/*;q=0.5' } })
       if (r.status >= 300 && r.status < 400) {
         const location = r.headers.get('location')
         await discardResponse(r)
@@ -2335,14 +2335,15 @@ function redactError(error, key = '') {
 // Race a startFn promise against an AbortSignal. Some engine runners ignore
 // the signal and never settle; the outer race still releases the caller at the
 // attempt deadline. Late settlements are swallowed (no unhandled rejection).
-export function runWithSignalAbort(startFn, signal) {
-  if (!signal) return Promise.resolve().then(startFn)
+function runWithSignalAbort(startFn, signal) {
+  if (typeof startFn !== 'function') return Promise.resolve()
+  if (!signal || typeof signal.addEventListener !== 'function') return Promise.resolve().then(startFn)
   return new Promise((resolve, reject) => {
     let settled = false
     const finish = (fn, value) => {
       if (settled) return
       settled = true
-      signal.removeEventListener('abort', onAbort)
+      if (typeof signal.removeEventListener === 'function') signal.removeEventListener('abort', onAbort)
       fn(value)
     }
     const onAbort = () => {
@@ -2599,7 +2600,7 @@ function saveLibrary(file, library) {
 // Magpie normally adds this server itself once the plugin has noted tools. If a
 // user removed the row while pluginsOffered still names the plugin, Magpie will
 // not offer it again; this targeted repair restores only this plugin's own row.
-export function ensurePluginMcp({ configDir = magpieConfigDir(), pluginName = PLUGIN_SHORT } = {}) {
+function ensurePluginMcp({ configDir = magpieConfigDir(), pluginName = PLUGIN_SHORT } = {}) {
   const file = join(configDir, 'library.json')
   if (!existsSync(file)) return { status: 'library-missing' }
   let library
@@ -2650,7 +2651,7 @@ export function ensurePluginMcp({ configDir = magpieConfigDir(), pluginName = PL
 }
 // Takes out only the rows this plugin marked as its own. A same-named server
 // without that marker is the user's and is left alone, as is every other row.
-export function removePluginMcp({ configDir = magpieConfigDir(), pluginName = PLUGIN_SHORT } = {}) {
+function removePluginMcp({ configDir = magpieConfigDir(), pluginName = PLUGIN_SHORT } = {}) {
   const file = join(configDir, 'library.json')
   if (!existsSync(file)) return { status: 'library-missing' }
   let library
@@ -2672,7 +2673,7 @@ export function removePluginMcp({ configDir = magpieConfigDir(), pluginName = PL
 // True while plugins.json still lists this plugin on. An unreadable file, an
 // unexpected shape, or a spec this function can't recognize (a folder install)
 // answers true, so an unknown state never removes anything.
-export function pluginStillEnabled({ configDir = magpieConfigDir() } = {}) {
+function pluginStillEnabled({ configDir = magpieConfigDir() } = {}) {
   let list
   try { list = JSON.parse(readFileSync(join(configDir, 'plugins.json'), 'utf8')) } catch { return true }
   const plugins = Array.isArray(list) ? list : Array.isArray(list?.plugins) ? list.plugins : null
@@ -2841,3 +2842,28 @@ export const FreeSearchPlugin = async (_input, options) => {
     ...native,
   } }
 }
+
+// Magpie's host loader invokes every top-level function export as a plugin
+// entry unless the module has a default `{ server }` object. Helpers stay in
+// one non-function namespace so only FreeSearchPlugin is ever loaded.
+export const internals = {
+  assessResultQuality,
+  classifyFailure,
+  effectiveAttemptTimeoutMs,
+  effectiveMaxEngines,
+  effectiveMinSources,
+  effectiveSearchBudgetMs,
+  ensurePluginMcp,
+  githubRequestUrl,
+  minimalExtractEnv,
+  normalizeEngineTimeoutMs,
+  normalizeGithubPrefix,
+  normalizeMultiMaxResults,
+  pluginStillEnabled,
+  profileWantsMulti,
+  removePluginMcp,
+  restoreGithubUrl,
+  runExtractCli,
+  runWithSignalAbort,
+}
+export default { id: PLUGIN_SHORT, server: FreeSearchPlugin }

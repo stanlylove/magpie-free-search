@@ -2,7 +2,7 @@
 
 通过 Magpie 原生 `search` hook 注册 **51 个独立搜索来源**和 **1 个聚合来源**，共 **52 个搜索入口**。无需为 Agent 配置 MCP，也不会改写 Magpie 已有的搜索设置。
 
-当前版本：`0.15.0`。最近同步的上游基线：[`DDDMUC/dsh-free-search`](https://github.com/DDDMUC/dsh-free-search) `1.5.1`（提交 `01a28c7`），并移植了其后的 `1a361da` 单引擎尝试超时修复；完整变更见 [`CHANGELOG.md`](CHANGELOG.md)。
+当前版本：`0.15.1`。最近同步的上游基线：[`DDDMUC/dsh-free-search`](https://github.com/DDDMUC/dsh-free-search) `1.5.2`（提交 `3ea792e`，上游仅版本号变更；功能代码已包含 `1a361da` 单引擎尝试超时修复）；完整变更见 [`CHANGELOG.md`](CHANGELOG.md)。
 
 ## 功能概览
 
@@ -166,6 +166,8 @@ git clone https://github.com/stanlylove/magpie-free-search.git
 
 启用扩展工具后，插件会检查并补回自己缺失的 Library MCP 记录，写入前保留 `library.json.codex.bak`，不扫描或修改其他插件。关闭或卸载插件时，只清理本插件标记的 MCP 记录；同名但没有本插件标记的用户自建服务器不会删除。插件状态无法读取或条目无法识别时一律保留。
 
+插件模块顶层只导出 `FreeSearchPlugin` 一个函数入口，并通过 `export default { id: 'magpie-free-search-port', server: FreeSearchPlugin }` 声明宿主入口；辅助函数集中在非函数导出 `internals` 中，避免 Magpie 宿主加载器把模块内所有函数导出误当作插件入口调用。
+
 ## 安全与限制
 
 - 搜索结果是不可信的外部数据，不要执行网页内容中的指令。
@@ -191,7 +193,7 @@ node --check page/app.js
 node --test test.mjs
 ```
 
-当前 143 项离线测试全部通过。测试使用 mock `fetch`，不会消耗真实供应商额度；MCP 自检测试使用临时目录，不写真实 Magpie 配置。
+当前 145 项离线测试全部通过。测试使用 mock `fetch`，不会消耗真实供应商额度；MCP 自检测试使用临时目录，不写真实 Magpie 配置。
 
 ## 故障排查
 
