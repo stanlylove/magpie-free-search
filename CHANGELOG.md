@@ -2,6 +2,23 @@
 
 本项目的插件版本、Git 标签和 GitHub Release 使用同一个版本号。每条记录同时标注本次同步的上游 `DDDMUC/dsh-free-search` 版本与提交，便于核对移植范围。
 
+## 0.15.2 — 2026-12-26
+
+上游基线：`DDDMUC/dsh-free-search` `1.5.2`（提交 `3ea792e`，仅版本号变更；功能代码基线为已同步的 `1a361da`）
+
+### 许可证
+
+- 仓库许可证由 MIT + NO CLAUDE License (MITNC-1.0) 更新为 MIT + No Capture License (MITNC-1.1)，采用 [`the-shop/mitnc`](https://github.com/the-shop/mitnc/blob/v1.1/LICENSE) `v1.1`（提交 `8dea197`）官方原文，`LICENSE` 保留 `dsh-free-search contributors` 与 `stanlylove` 版权声明。
+- MITNC-1.1 采用基于行为的排除规则（Section 2 NO CAPTURE EXCLUSION）与安全港，保留 SPDX 标识 `LicenseRef-MITNC-1.1` 与 Section 1（通知、CMI 与向下传递）要求；属源码可用许可，非 OSI 开源。
+- `package.json` 继续使用 `SEE LICENSE IN LICENSE`；README 许可段落、`index.mjs` 注释与许可证测试同步更新到 MITNC-1.1。
+- 合规提示：上游 `DDDMUC/dsh-free-search` 目前仍为 MITNC-1.0，其 Section 1 要求衍生作品继续受 Section 2（NO CLAUDE EXCLUSION）约束，官方升级说明要求版权持有人或贡献者同意；后续再分发上游派生部分前请确认上游授权。
+
+### 验证
+
+- `LICENSE` 与官方 `v1.1` 文本逐行比对：除版权声明行外完全一致。
+- `node --check index.mjs`、`node --check page/app.js`、`node --check test.mjs`：通过。
+- `node --test test.mjs`：145 项全部通过。
+
 ## 0.15.1 — 2026-12-26
 
 上游基线：`DDDMUC/dsh-free-search` `1.5.2`（提交 `3ea792e`，仅上游版本号变更；功能代码基线为此前已同步的 `1a361da`）

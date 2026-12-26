@@ -21,7 +21,7 @@ test('Magpie 只声明 settings 面板，不注册独立插件页面', () => {
   assert.match(p.magpie.summary.zh, /21/)
   assert.ok(Buffer.byteLength(p.magpie.summary.zh, 'utf8') <= 300)
   assert.ok(p.magpie.summary.en)
-  assert.equal(p.version, '0.15.1')
+  assert.equal(p.version, '0.15.2')
   assert.equal(p.magpie.panels[0].slot, 'settings')
   assert.equal(p.magpie.panels[0].file, 'page/index.html')
   assert.equal(p.magpie.page, undefined)
@@ -56,14 +56,15 @@ test('设置页来源筛选只改变显示，滚轮到边界后联动外层', ()
   assert.match(css, /overscroll-behavior:\s*auto/)
 })
 
-test('许可证与上游 MITNC-1.0 同步且保留双方版权声明', () => {
+test('许可证与 MITNC-1.1 同步且保留双方版权声明', () => {
   const p = JSON.parse(readFileSync(new URL('./package.json', import.meta.url)))
   const license = readFileSync(new URL('./LICENSE', import.meta.url), 'utf8')
   assert.equal(p.license, 'SEE LICENSE IN LICENSE')
-  assert.match(license, /MIT \+ NO CLAUDE License \(MITNC-1\.0\)/)
-  assert.match(license, /NO CLAUDE EXCLUSION AND RESERVATION OF RIGHTS/)
+  assert.match(license, /^MIT \+ No Capture License \(MITNC-1\.1\)\nSPDX-License-Identifier: LicenseRef-MITNC-1\.1\n/)
+  assert.match(license, /NO CAPTURE EXCLUSION AND RESERVATION OF RIGHTS/)
   assert.match(license, /Copyright \(c\) 2026 dsh-free-search contributors/)
   assert.match(license, /Copyright \(c\) 2026 stanlylove/)
+  assert.doesNotMatch(license, /NO CLAUDE|MITNC-1\.0/)
 })
 
 test('Tavily HTTP 432 归类为额度耗尽，而不是未知失败', () => {

@@ -2,7 +2,7 @@
 
 通过 Magpie 原生 `search` hook 注册 **51 个独立搜索来源**和 **1 个聚合来源**，共 **52 个搜索入口**。无需为 Agent 配置 MCP，也不会改写 Magpie 已有的搜索设置。
 
-当前版本：`0.15.1`。最近同步的上游基线：[`DDDMUC/dsh-free-search`](https://github.com/DDDMUC/dsh-free-search) `1.5.2`（提交 `3ea792e`，上游仅版本号变更；功能代码已包含 `1a361da` 单引擎尝试超时修复）；完整变更见 [`CHANGELOG.md`](CHANGELOG.md)。
+当前版本：`0.15.2`。最近同步的上游基线：[`DDDMUC/dsh-free-search`](https://github.com/DDDMUC/dsh-free-search) `1.5.2`（提交 `3ea792e`，上游仅版本号变更；功能代码已包含 `1a361da` 单引擎尝试超时修复）；完整变更见 [`CHANGELOG.md`](CHANGELOG.md)。
 
 ## 功能概览
 
@@ -208,7 +208,7 @@ node --test test.mjs
 
 ## 上游与许可
 
-本项目使用 MIT + NO CLAUDE License (MITNC-1.0)，详见 [`LICENSE`](LICENSE)。自 `0.11.2` 起与上游 `1.3.7`（`4ee8d77`）同步采用该许可证；再分发或衍生作品需保留双方版权声明与 Section 2（NO CLAUDE EXCLUSION）条款。
+本项目使用 MIT + No Capture License (MITNC-1.1)（SPDX：`LicenseRef-MITNC-1.1`，源码可用许可，非 OSI 开源），详见 [`LICENSE`](LICENSE)。该许可证文本来自 [`the-shop/mitnc`](https://github.com/the-shop/mitnc/blob/v1.1/LICENSE) `v1.1`（提交 `8dea197`）；自 `0.15.2` 起由 MITNC-1.0 升级采用，再分发或衍生作品需保留版权声明、完整许可证与 SPDX 标识，并遵守 Section 1（通知与权利管理信息）和 Section 2（NO CAPTURE EXCLUSION）条款。
 
 Magpie 通过 GitHub topic `magpie-plugin` 和 `package.json` 的 `keywords` 发现插件，仓库需保留 `magpie-plugin` topic。
 
