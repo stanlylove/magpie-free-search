@@ -31,6 +31,7 @@
     mode:'auto',
     searchProfile:'off',
     searchBudgetMs:0,
+    engineTimeoutMs:0,
     qualityGate:false,
     enabled:ids.filter(x=>x!=='searxng'),
     fallback:['bing','ddg','ddg-lite','anysearch','tavily','you','wikipedia'],
@@ -43,6 +44,8 @@
     cache:true,
     cacheMinutes:5,
     extract:'off',
+    extractCommand:'',
+    extractArgs:[],
     githubPrefix:'',
     maxResults:8,
     multiMaxEngines:0,
@@ -101,11 +104,17 @@
     event.preventDefault()
     content.scrollTop = next
   }, { passive: false })
+  const syncExtractCli = () => {
+    const cli = $('extract').value === 'cli'
+    document.querySelectorAll('.extract-cli').forEach(row => { row.hidden = !cli })
+    syncScrollMode()
+  }
   let cleanSnapshot = ''
   const snapshot = () => JSON.stringify({
     mode: $('mode').value,
     searchProfile: $('searchProfile').value,
     searchBudgetMs: $('searchBudgetMs').value,
+    engineTimeoutMs: $('engineTimeoutMs').value,
     qualityGate: $('qualityGate').checked,
     safeSearch: $('safeSearch').value,
     fallback: $('fallback').value,
@@ -116,7 +125,9 @@
     maxResults: $('maxResults').value,
     cacheMinutes: $('cacheMinutes').value,
     cache: $('cache').checked,
-    extract: $('extract').checked ? 'simple' : 'off',
+    extract: $('extract').value,
+    extractCommand: $('extractCommand').value,
+    extractArgs: $('extractArgs').value,
     githubPrefix: $('githubPrefix').value,
     deepseekMinScore: $('deepseekMinScore').value,
     blockedDomains: $('blockedDomains').value,
@@ -190,12 +201,15 @@
     setupFilter('scholarFilter', 'scholarFilterClear', 'scholarFilterCount', 'scholarFilterEmpty', 'scholar')
     setupFilter('keyedFilter', 'keyedFilterClear', 'keyedFilterCount', 'keyedFilterEmpty', 'keyed')
     const render = value => {
-      for (const id of ['mode','searchProfile','safeSearch','cacheMinutes','maxResults','searchBudgetMs','bingMarket','multiMaxEngines','multiMinSources','multiMaxResults','deepseekSnippetMax','deepseekSnippetBudget','deepseekMinScore','searxngUrl','tavilyBaseUrl','perplexityBaseUrl','perplexityModel','deepseekBaseUrl','zhipuSearchEngine','metasoScope','yuanbaoMode','yuanbaoSite','githubPrefix']) $(id).value = value[id] ?? ''
+      for (const id of ['mode','searchProfile','safeSearch','cacheMinutes','maxResults','searchBudgetMs','engineTimeoutMs','bingMarket','multiMaxEngines','multiMinSources','multiMaxResults','deepseekSnippetMax','deepseekSnippetBudget','deepseekMinScore','searxngUrl','tavilyBaseUrl','perplexityBaseUrl','perplexityModel','deepseekBaseUrl','zhipuSearchEngine','metasoScope','yuanbaoMode','yuanbaoSite','githubPrefix']) $(id).value = value[id] ?? ''
       if (!['off','fast','balanced','deep'].includes($('searchProfile').value)) $('searchProfile').value = 'off'
       const list = id => Array.isArray(value[id]) ? value[id] : defaults[id]
       for (const id of ['zhPool','enPool','fallback','blockedDomains']) $(id).value = list(id).join(', ')
       $('cache').checked = value.cache !== false
-      $('extract').checked = value.extract === 'simple'
+      $('extract').value = ['off','simple','cli'].includes(value.extract) ? value.extract : 'off'
+      $('extractCommand').value = typeof value.extractCommand === 'string' ? value.extractCommand : ''
+      $('extractArgs').value = Array.isArray(value.extractArgs) ? value.extractArgs.join('\n') : (typeof value.extractArgs === 'string' ? value.extractArgs : '')
+      syncExtractCli()
       $('qualityGate').checked = value.qualityGate === 'on' || value.qualityGate === true
       $('keylessFirst').checked = value.keylessFirst !== false
       $('extraTools').checked = value.extraTools === true
@@ -213,6 +227,7 @@
     status('', 'info')
     $('content').addEventListener('input', refreshDirty)
     $('content').addEventListener('change', refreshDirty)
+    $('extract').addEventListener('change', syncExtractCli)
     $('reset').onclick = () => {
       if ($('save').disabled) return
       render(defaults)
@@ -230,11 +245,14 @@
         for (const id of ['mode','searchProfile','safeSearch','bingMarket','searxngUrl','tavilyBaseUrl','perplexityBaseUrl','perplexityModel','deepseekBaseUrl','zhipuSearchEngine','metasoScope','yuanbaoSite','githubPrefix']) next[id] = $(id).value.trim()
         const cacheMinutesValue = $('cacheMinutes').value.trim()
         next.cacheMinutes = cacheMinutesValue === '' ? '' : Number(cacheMinutesValue)
-        for (const id of ['maxResults','searchBudgetMs','multiMaxEngines','multiMinSources','multiMaxResults','deepseekSnippetMax','deepseekSnippetBudget','deepseekMinScore']) next[id] = Number($(id).value)
+        for (const id of ['maxResults','searchBudgetMs','engineTimeoutMs','multiMaxEngines','multiMinSources','multiMaxResults','deepseekSnippetMax','deepseekSnippetBudget','deepseekMinScore']) next[id] = Number($(id).value)
         next.yuanbaoMode = Number($('yuanbaoMode').value)
         for (const id of ['zhPool','enPool','fallback','blockedDomains']) next[id] = split($(id).value)
         next.cache = $('cache').checked
-        next.extract = $('extract').checked ? 'simple' : 'off'
+        const extractValue = $('extract').value
+        next.extract = ['off','simple','cli'].includes(extractValue) ? extractValue : 'off'
+        next.extractCommand = $('extractCommand').value.trim()
+        next.extractArgs = $('extractArgs').value.split(/\r?\n/).map(x => x.trim()).filter(Boolean)
         next.qualityGate = $('qualityGate').checked ? 'on' : 'off'
         next.keylessFirst = $('keylessFirst').checked
         next.extraTools = $('extraTools').checked
@@ -245,6 +263,9 @@
         if (!next.enabled.length) throw new Error('请至少启用一个聚合来源')
         if ((next.cacheMinutes !== '' && (!Number.isFinite(next.cacheMinutes) || next.cacheMinutes < 0 || next.cacheMinutes > 60)) || next.maxResults < 1 || next.maxResults > 20 || next.deepseekMinScore < 0 || next.deepseekMinScore > 3) throw new Error('缓存时间、结果数量或质量分超出允许范围')
         if (!Number.isFinite(next.searchBudgetMs) || next.searchBudgetMs < 0 || next.searchBudgetMs > 120000) throw new Error('搜索总预算必须在 0–120000 毫秒之间')
+        if (!Number.isFinite(next.engineTimeoutMs) || next.engineTimeoutMs < 0 || next.engineTimeoutMs > 60000) throw new Error('单引擎超时必须在 0–60000 毫秒之间')
+        if (/[\u0000-\u001f]/.test(next.extractCommand)) throw new Error('抽取命令不能包含控制字符')
+        if (next.extractArgs.length > 50 || next.extractArgs.some(arg => arg.length > 1000 || /[\u0000-\u001f]/.test(arg))) throw new Error('抽取命令参数最多 50 个、单个不超过 1000 字符，且不能包含控制字符')
         if (next.multiMaxEngines < 0 || next.multiMaxEngines > 20 || next.multiMinSources < 0 || next.multiMinSources > 10 || next.multiMaxResults < 1 || next.multiMaxResults > 100) throw new Error('Multi 并发参数超出允许范围')
         if (next.deepseekSnippetMax < 0 || next.deepseekSnippetMax > 10000 || next.deepseekSnippetBudget < 0 || next.deepseekSnippetBudget > 100000) throw new Error('DeepSeek 摘要上限或预算超出允许范围')
         if (next.bingMarket && !/^[a-z]{2}-[A-Z]{2}$/.test(next.bingMarket)) throw new Error('Bing 市场应留空或使用 zh-CN / en-US 这类格式')

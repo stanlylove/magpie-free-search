@@ -2,6 +2,28 @@
 
 本项目的插件版本、Git 标签和 GitHub Release 使用同一个版本号。每条记录同时标注本次同步的上游 `DDDMUC/dsh-free-search` 版本与提交，便于核对移植范围。
 
+## 0.15.0 — 2026-12-26
+
+上游基线：`DDDMUC/dsh-free-search` `1.5.1`（提交 `01a28c7`），并移植其后的 `1a361da`
+
+### 同步结论
+
+- 已移植上游 `1.5.0` 的可选外部 CLI 正文抽取（#250 / #251，含 `8e620e6` 超时与诊断修正）：`extract` 由开关改为 `off` / `simple` / `cli` 三态，新增 `extractCommand` 与 `extractArgs`；`cli` 通过 `execFile` 直接执行用户显式配置的命令（不经过 shell），把 `slimHtml()` 后的 HTML 写入 stdin，子进程只继承最小环境变量白名单，退出码 0 且 stdout 去掉首尾空白后 ≥300 字符才采用；失败、超时、过短或输出超限回退内置 `simple` 抽取（再失败回退精简 HTML）。只对 HTML 响应且原文 ≥300 字符触发，不传 URL/Cookie、不写临时文件、stderr 不进入正文。
+- 已移植上游 `1.5.1` 之后的 `1a361da` 单引擎尝试超时修复：新增 `engineTimeoutMs`（`0` 自动 = 总预算一半且不超过 10 秒，显式值夹在 1–60 秒）；串行回退与 Multi 中单个引擎超时按 `transient` 失败跳过、换下一个候选并写入 60 秒短冷却，不再耗尽总预算；总预算耗尽或调用方取消仍按总超时/取消处理，不写引擎冷却；外层 AbortSignal 竞速避免忽略取消信号的引擎拖住调用方。
+- 设置页同步：搜索路由新增「单引擎超时 (ms)」；「抓取正文抽取」改为三态下拉并新增「抽取命令」「命令参数」两行（仅 `cli` 时显示，切换时重算页面滚动模式，不引入第二滚动条），保存时校验命令与参数控制字符、数量与长度上限。
+- 未移植（DSH 专用或本插件无对应层）：
+  - `1.5.0` 的 #248 会话级/来源引擎排除：依赖 DSH 会话事件（`sessionId` / `cwd` / `agentPreset`）、`AsyncLocalStorage` 上下文、右栏 bridge 面板与 `agents` / `sessions` 服务，Magpie 插件没有等价宿主能力；本插件继续使用全局启用/禁用与来源池配置。
+  - `1.5.1` 的原生 Moli 浏览器后端与短文本 T1.5 无头浏览器回退：本插件没有浏览器渲染抓取层（`web_fetch` / `research` 只做公开 HTTP 直连抓取）。
+  - `a7b25a7` 的 DSH 设置页卡片与引擎芯片排版调整：本插件使用独立的 Magpie 设置页。
+
+### 验证
+
+- `node --check index.mjs`、`node --check page/app.js`、`node --check test.mjs`：通过。
+- `node --test test.mjs`：143 项全部通过，0 失败；新增外部 CLI 抽取（stdin/参数/最小环境变量/失败回退/非 HTML 不调用/取消）、`minimalExtractEnv`、`runWithSignalAbort`、单引擎尝试超时（自动与显式上限、瞬态回退、短冷却、总预算不冷却、`fallbackOn` 停止、Multi 部分结果）和设置页选项回归用例。
+- Magpie 自带 Bun `1.5.0`（Windows）离线冒烟：`execFile` CLI 抽取、最小环境变量、超时/取消、`web_fetch` CLI 路径以及 `search` 单引擎超时回退与冷却均正常；使用隔离的 `MAGPIE_CONFIG_DIR`，未改动真实 Magpie 配置。
+- `git diff --check`：通过。
+- 全部网络测试使用 mock `fetch`，未调用真实供应商；未在 Magpie GUI 中逐项实测。
+
 ## 0.14.2 — 2026-12-25
 
 上游基线：`DDDMUC/dsh-free-search` `1.4.10`（提交 `799c93f`）

@@ -63,6 +63,11 @@
           <small class="hint">0 = 跟随搜索强度：Fast 8s / Balanced 15s / off 与 Deep 30s；有效值夹在 1–120 秒。</small>
         </div>
         <div class="row">
+          <label class="label" for="engineTimeoutMs">单引擎超时 (ms)</label>
+          <div class="control"><input id="engineTimeoutMs" type="number" min="0" max="60000" step="500"></div>
+          <small class="hint">0 = 自动（总预算一半、上限 10 秒）；单个引擎超时会按瞬态超时跳过并短冷却 60 秒，由后续候选继续使用剩余预算。有效值夹在 1–60 秒。</small>
+        </div>
+        <div class="row">
           <label class="label" for="safeSearch">安全搜索</label>
           <div class="control">
             <select id="safeSearch">
@@ -121,13 +126,27 @@
             <small class="hint">关闭后忽略缓存时长，每次搜索都请求来源。</small>
           </span>
         </label>
-        <label class="row switch">
-          <input id="extract" type="checkbox">
-          <span class="label">
-            <strong>抓取时提取正文</strong>
-            <small class="hint">web_fetch / research 抓取后剔除导航、侧栏、页脚与评论区；抽取失败自动回退原内容。</small>
-          </span>
-        </label>
+        <div class="row">
+          <label class="label" for="extract">抓取正文抽取</label>
+          <div class="control">
+            <select id="extract">
+              <option value="off">关闭（仅精简 HTML）</option>
+              <option value="simple">内置抽取（simple）</option>
+              <option value="cli">外部命令（cli）</option>
+            </select>
+          </div>
+          <small class="hint">web_fetch / research 抓取后的正文处理：simple 使用内置启发式剔除导航、侧栏、页脚与评论区；cli 将精简后的 HTML 通过 stdin 交给外部命令，命令失败时自动回退 simple 再回退原内容。</small>
+        </div>
+        <div class="row extract-cli" hidden>
+          <label class="label" for="extractCommand">抽取命令</label>
+          <div class="control"><input id="extractCommand" placeholder="trafilatura"></div>
+          <small class="hint">仅 extract 为 cli 时生效；直接执行该命令或可执行文件路径，不经过 shell。留空会直接回退内置抽取。</small>
+        </div>
+        <div class="row extract-cli" hidden>
+          <label class="label" for="extractArgs">命令参数</label>
+          <div class="control"><textarea id="extractArgs" rows="3" placeholder="--format&#10;txt"></textarea></div>
+          <small class="hint">每行一个参数，按顺序原样传给命令；空行忽略，不需要加引号。HTML 从 stdin 传入，标准输出作为正文，stderr 不进入正文。</small>
+        </div>
         <div class="row">
           <label class="label" for="deepseekMinScore">DeepSeek 质量分</label>
           <div class="control"><input id="deepseekMinScore" type="number" min="0" max="3" step="0.1"></div>

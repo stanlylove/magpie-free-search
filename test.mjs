@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
-import { assessResultQuality, classifyFailure, effectiveMaxEngines, effectiveMinSources, effectiveSearchBudgetMs, ensurePluginMcp, FreeSearchPlugin, githubRequestUrl, normalizeGithubPrefix, normalizeMultiMaxResults, pluginStillEnabled, profileWantsMulti, removePluginMcp, restoreGithubUrl } from './index.mjs'
+import { assessResultQuality, classifyFailure, effectiveAttemptTimeoutMs, effectiveMaxEngines, effectiveMinSources, effectiveSearchBudgetMs, ensurePluginMcp, FreeSearchPlugin, githubRequestUrl, minimalExtractEnv, normalizeEngineTimeoutMs, normalizeGithubPrefix, normalizeMultiMaxResults, pluginStillEnabled, profileWantsMulti, removePluginMcp, restoreGithubUrl, runExtractCli, runWithSignalAbort } from './index.mjs'
 
 const context = () => ({ abort: new AbortController().signal })
 const json = value => new Response(JSON.stringify(value), { status: 200, headers: { 'content-type': 'application/json' } })
@@ -20,7 +20,7 @@ test('Magpie 只声明 settings 面板，不注册独立插件页面', () => {
   assert.match(p.magpie.summary.zh, /21/)
   assert.ok(Buffer.byteLength(p.magpie.summary.zh, 'utf8') <= 300)
   assert.ok(p.magpie.summary.en)
-  assert.equal(p.version, '0.14.2')
+  assert.equal(p.version, '0.15.0')
   assert.equal(p.magpie.panels[0].slot, 'settings')
   assert.equal(p.magpie.panels[0].file, 'page/index.html')
   assert.equal(p.magpie.page, undefined)
@@ -722,6 +722,189 @@ test('正文为空的页面判为抓取失败，不计入 research 证据', asyn
     })
 })
 
+const makeExtractStub = () => {
+  const dir = mkdtempSync(join(tmpdir(), 'mfs-extract-cli-'))
+  const stub = join(dir, 'stub.cjs')
+  writeFileSync(stub, [
+    "const fs = require('node:fs')",
+    "const args = process.argv.slice(2)",
+    "const mode = args[0] || 'ok'",
+    "const flag = name => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : '' }",
+    "const record = (name, text) => { const file = flag(name); if (file) fs.writeFileSync(file, text) }",
+    "process.stdin.setEncoding('utf8')",
+    "let input = ''",
+    ";(async () => {",
+    "  for await (const chunk of process.stdin) input += chunk",
+    "  record('--stdin', input)",
+    "  record('--env', JSON.stringify(process.env))",
+    "  record('--argv', JSON.stringify(args))",
+    "  if (mode === 'hang') { setInterval(() => {}, 1000); return }",
+    "  if (mode === 'short') { process.stdout.write('tiny'); return }",
+    "  if (mode === 'exit') { process.stdout.write('unused '.repeat(60)); process.exitCode = 2; return }",
+    "  process.stdout.write(flag('--text') || ('CLI-EXTRACT-OK ' + '正文 '.repeat(160)))",
+    "})()",
+  ].join('\n'))
+  return { dir, stub, cleanup: () => rmSync(dir, { recursive: true, force: true }) }
+}
+
+test('minimalExtractEnv 只保留启动所需的白名单变量，隔离宿主凭据与代理', () => {
+  const env = minimalExtractEnv({
+    PATH: '/usr/bin',
+    Path: 'C:\\Windows\\System32',
+    SYSTEMROOT: 'C:\\Windows',
+    LANG: 'zh_CN.UTF-8',
+    FREE_SEARCH_TEST_SECRET: 'dummy-secret-token',
+    HTTP_PROXY: 'http://proxyuser:pw@proxy.invalid',
+    HTTPS_PROXY: 'http://proxyuser:pw@proxy.invalid',
+    OPENAI_API_KEY: 'sk-test',
+    NODE_OPTIONS: '--inspect',
+    UNDEFINED_VALUE: undefined,
+  })
+  assert.deepEqual(new Set(Object.keys(env)), new Set(['PATH', 'Path', 'SYSTEMROOT', 'LANG']))
+  assert.equal(env.PATH, '/usr/bin')
+  assert.equal(env.FREE_SEARCH_TEST_SECRET, undefined)
+  assert.equal(env.HTTP_PROXY, undefined)
+  assert.ok(!JSON.stringify(env).includes('dummy-secret-token'))
+  assert.ok(!JSON.stringify(env).includes('http://proxyuser:pw@proxy.invalid'))
+})
+
+test('runExtractCli 拒绝空命令与缺失命令，并区分过短输出、超时和取消', async () => {
+  const stub = makeExtractStub()
+  try {
+    assert.deepEqual(await runExtractCli({ command: '' }), { ok: false, reason: 'empty-command' })
+    const missing = await runExtractCli({ command: join(stub.dir, 'missing-command-xyz'), args: [] })
+    assert.equal(missing.ok, false)
+    assert.equal(missing.reason, 'not-found')
+    const short = await runExtractCli({ command: process.execPath, args: [stub.stub, 'short'], html: '<p>x</p>', timeoutMs: 5000 })
+    assert.equal(short.ok, false)
+    assert.equal(short.reason, 'too-short')
+    const failed = await runExtractCli({ command: process.execPath, args: [stub.stub, 'exit'], timeoutMs: 5000 })
+    assert.equal(failed.ok, false)
+    assert.equal(failed.reason, 'nonzero')
+    assert.equal(failed.exitCode, 2)
+    const started = Date.now()
+    const timedOut = await runExtractCli({ command: process.execPath, args: [stub.stub, 'hang'], timeoutMs: 400 })
+    assert.equal(timedOut.ok, false)
+    assert.equal(timedOut.reason, 'timeout')
+    assert.ok(Date.now() - started < 5000)
+    const ctrl = new AbortController()
+    setTimeout(() => ctrl.abort(), 80)
+    const cancelled = await runExtractCli({ command: process.execPath, args: [stub.stub, 'hang'], signal: ctrl.signal, timeoutMs: 5000 })
+    assert.equal(cancelled.ok, false)
+    assert.equal(cancelled.reason, 'cancelled')
+  } finally { stub.cleanup() }
+})
+
+test('web_fetch 在 extract=cli 时把精简 HTML 经 stdin 交给外部命令并只继承最小环境', async () => {
+  const stub = makeExtractStub()
+  const saved = process.env.FREE_SEARCH_TEST_SECRET
+  process.env.FREE_SEARCH_TEST_SECRET = 'dummy-secret-token'
+  try {
+    const stdinFile = join(stub.dir, 'stdin.txt')
+    const envFile = join(stub.dir, 'env.json')
+    const argvFile = join(stub.dir, 'argv.json')
+    const marker = 'CLI-EXTRACT-MARKER ' + 'external extract '.repeat(40)
+    const page = '<html><head><script>SCRIPT_NOISE</script></head><body><nav>NAV_ONLY</nav><article><p>' + 'CLI BODY SENTENCE '.repeat(40) + '</p></article></body></html>'
+    const plugin = await FreeSearchPlugin({}, {
+      enabled: ['npm'], mode: 'npm', extraTools: true, extract: 'cli',
+      extractCommand: process.execPath,
+      extractArgs: [stub.stub, 'ok', '--stdin', stdinFile, '--env', envFile, '--argv', argvFile, '--text', marker],
+    })
+    await withFetch(async () => new Response(page, { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } }), async () => {
+      const r = JSON.parse(await plugin.tool.web_fetch.execute({ url: 'https://93.184.216.34/cli' }, context()))
+      assert.match(r.content, /CLI-EXTRACT-MARKER/)
+      assert.ok(!r.content.includes('CLI BODY SENTENCE'))
+    })
+    const stdin = readFileSync(stdinFile, 'utf8')
+    assert.match(stdin, /CLI BODY SENTENCE/)
+    assert.ok(!stdin.includes('SCRIPT_NOISE'))
+    const recordedEnv = JSON.parse(readFileSync(envFile, 'utf8'))
+    // Windows libuv 会为子进程补充少量系统变量（如 HOMEDRIVE）；这里核对凭据与代理未泄漏、PATH 仍存在。
+    assert.equal(recordedEnv.FREE_SEARCH_TEST_SECRET, undefined)
+    assert.equal(recordedEnv.HTTP_PROXY, undefined)
+    assert.equal(recordedEnv.HTTPS_PROXY, undefined)
+    assert.equal(recordedEnv.OPENAI_API_KEY, undefined)
+    assert.ok(Object.keys(recordedEnv).some(key => key.toUpperCase() === 'PATH'))
+    assert.ok(!JSON.stringify(recordedEnv).includes('dummy-secret-token'))
+    const recordedArgv = JSON.parse(readFileSync(argvFile, 'utf8'))
+    assert.equal(recordedArgv[0], 'ok')
+    assert.equal(recordedArgv[1], '--stdin')
+    assert.equal(recordedArgv[2], stdinFile)
+  } finally {
+    if (saved === undefined) delete process.env.FREE_SEARCH_TEST_SECRET
+    else process.env.FREE_SEARCH_TEST_SECRET = saved
+    stub.cleanup()
+  }
+})
+
+test('extract=cli 命令失败、输出过短或非 HTML 时回退且不报错', async () => {
+  const stub = makeExtractStub()
+  try {
+    const page = '<html><body><nav>NAV_MARKER</nav><article><p>' + 'FALLBACK BODY '.repeat(40) + '</p></article></body></html>'
+    for (const [command, args] of [[join(stub.dir, 'not-found-cli'), []], [process.execPath, [stub.stub, 'short']], [process.execPath, [stub.stub, 'exit']]]) {
+      const plugin = await FreeSearchPlugin({}, { enabled: ['npm'], mode: 'npm', extraTools: true, extract: 'cli', extractCommand: command, extractArgs: args })
+      await withFetch(async () => new Response(page, { status: 200, headers: { 'content-type': 'text/html' } }), async () => {
+        const r = JSON.parse(await plugin.tool.web_fetch.execute({ url: 'https://93.184.216.34/fallback' }, context()))
+        assert.match(r.content, /FALLBACK BODY/)
+        assert.ok(!r.content.includes('NAV_MARKER'))
+      })
+    }
+    const record = join(stub.dir, 'plain-record.txt')
+    const plugin = await FreeSearchPlugin({}, {
+      enabled: ['npm'], mode: 'npm', extraTools: true, extract: 'cli',
+      extractCommand: process.execPath,
+      extractArgs: [stub.stub, 'ok', '--stdin', record, '--text', 'CLI-ONLY-MARKER ' + 'x'.repeat(320)],
+    })
+    await withFetch(async () => new Response('PLAIN_TEXT_BODY '.repeat(40), { status: 200, headers: { 'content-type': 'text/plain' } }), async () => {
+      const r = JSON.parse(await plugin.tool.web_fetch.execute({ url: 'https://93.184.216.34/plain.txt' }, context()))
+      assert.match(r.content, /PLAIN_TEXT_BODY/)
+      assert.ok(!r.content.includes('CLI-ONLY-MARKER'))
+    })
+    assert.equal(existsSync(record), false)
+  } finally { stub.cleanup() }
+})
+
+test('web_fetch 在 extract=cli 时调用方取消会中止外部命令', async () => {
+  const stub = makeExtractStub()
+  try {
+    const page = '<html><body><article><p>' + 'CANCEL CLI BODY '.repeat(30) + '</p></article></body></html>'
+    const plugin = await FreeSearchPlugin({}, {
+      enabled: ['npm'], mode: 'npm', extraTools: true, extract: 'cli',
+      extractCommand: process.execPath, extractArgs: [stub.stub, 'hang'],
+    })
+    await withFetch(async () => new Response(page, { status: 200, headers: { 'content-type': 'text/html' } }), async () => {
+      const ctrl = new AbortController()
+      const pending = plugin.tool.web_fetch.execute({ url: 'https://93.184.216.34/cancel-cli' }, { abort: ctrl.signal })
+      setTimeout(() => ctrl.abort(), 100)
+      await assert.rejects(pending, /abort|cancel/i)
+    })
+  } finally { stub.cleanup() }
+})
+
+test('设置页提供正文抽取三态、CLI 命令参数与单引擎超时，并参与保存快照', () => {
+  const html = readFileSync(new URL('./page/index.html', import.meta.url), 'utf8')
+  const js = readFileSync(new URL('./page/app.js', import.meta.url), 'utf8')
+  const css = readFileSync(new URL('./page/style.css', import.meta.url), 'utf8')
+  assert.match(html, /<select id="extract">/)
+  assert.match(html, /<option value="off">关闭（仅精简 HTML）<\/option>/)
+  assert.match(html, /<option value="simple">内置抽取（simple）<\/option>/)
+  assert.match(html, /<option value="cli">外部命令（cli）<\/option>/)
+  assert.match(html, /id="extractCommand"/)
+  assert.match(html, /id="extractArgs"[^>]*rows="3"/)
+  assert.match(html, /class="row extract-cli" hidden/)
+  assert.match(html, /id="engineTimeoutMs"[^>]*max="60000"/)
+  assert.match(js, /engineTimeoutMs:0/)
+  assert.match(js, /extractCommand:''/)
+  assert.match(js, /extractArgs:\[\]/)
+  assert.match(js, /extract: \$\('extract'\)\.value/)
+  assert.match(js, /extractCommand: \$\('extractCommand'\)\.value/)
+  assert.match(js, /extractArgs: \$\('extractArgs'\)\.value/)
+  assert.match(js, /next\.extractArgs = \$\('extractArgs'\)\.value\.split\(\/\\r\?\\n\/\)/)
+  assert.match(js, /单引擎超时必须在 0–60000 毫秒之间/)
+  assert.match(js, /syncExtractCli/)
+  assert.match(css, /textarea\s*\{/)
+})
+
 test('Perplexity 只在官方域名发送归因头，自定义网关不带插件名', async () => {
   const official=await FreeSearchPlugin({},{enabled:[]})
   let officialHeaders=null
@@ -947,7 +1130,7 @@ test('调用方取消会立即中止多引擎请求且不落入单引擎回退',
 })
 
 test('Multi 到达总预算后保留已完成来源并停止等待未完成引擎', async () => {
-  const {tool}=await FreeSearchPlugin({}, {enabled:['npm','github'],mode:'auto',enPool:['npm','github'],searchProfile:'balanced',searchBudgetMs:1000,extraTools:true})
+  const {tool}=await FreeSearchPlugin({}, {enabled:['npm','github'],mode:'auto',enPool:['npm','github'],searchProfile:'balanced',searchBudgetMs:1000,engineTimeoutMs:1000,extraTools:true})
   let calls=0
   const started=Date.now()
   await withFetch(async (url,init)=>{
@@ -1944,4 +2127,128 @@ test('设置页提供 GitHub 前缀代理与本地文件搜索选项', () => {
   assert.match(js, /githubPrefix: \$\('githubPrefix'\)\.value/)
   assert.match(js, /'yuanbaoSite','githubPrefix'\]\) next\[id\] = \$\(id\)\.value\.trim\(\)/)
   assert.match(js, /next\.githubPrefix = `\$\{prefix\.origin\}/)
+})
+
+test('runWithSignalAbort 在信号中止时立即拒绝，不等待不响应信号的内部任务', async () => {
+  const ctrl = new AbortController()
+  const inner = new Promise((_resolve, reject) => setTimeout(() => reject(new Error('late failure')), 200))
+  setTimeout(() => ctrl.abort(new Error('attempt cutoff')), 40)
+  const started = Date.now()
+  await assert.rejects(runWithSignalAbort(() => inner, ctrl.signal), /attempt cutoff/)
+  assert.ok(Date.now() - started < 180)
+  await new Promise(resolve => setTimeout(resolve, 220))
+})
+
+test('单引擎尝试超时：0 自动为总预算一半且不超过 10 秒，显式值夹在 1–60 秒', () => {
+  assert.equal(normalizeEngineTimeoutMs(undefined), 0)
+  assert.equal(normalizeEngineTimeoutMs(''), 0)
+  assert.equal(normalizeEngineTimeoutMs('abc'), 0)
+  assert.equal(normalizeEngineTimeoutMs(-1), 0)
+  assert.equal(normalizeEngineTimeoutMs(500), 1000)
+  assert.equal(normalizeEngineTimeoutMs(1500.4), 1500)
+  assert.equal(normalizeEngineTimeoutMs(999999), 60000)
+  assert.equal(effectiveAttemptTimeoutMs({ engineTimeoutMs: 0, budgetMs: 8000 }), 4000)
+  assert.equal(effectiveAttemptTimeoutMs({ engineTimeoutMs: 0, budgetMs: 15000 }), 7500)
+  assert.equal(effectiveAttemptTimeoutMs({ engineTimeoutMs: 0, budgetMs: 30000 }), 10000)
+  assert.equal(effectiveAttemptTimeoutMs({ engineTimeoutMs: 0, budgetMs: 0 }), 10000)
+  assert.equal(effectiveAttemptTimeoutMs({ engineTimeoutMs: 2000, budgetMs: 15000 }), 2000)
+  assert.equal(effectiveAttemptTimeoutMs({ engineTimeoutMs: 20000, budgetMs: 15000 }), 15000)
+})
+
+const hangUntilAborted = init => new Promise((_resolve, reject) => {
+  const abort = () => reject(new DOMException('Aborted', 'AbortError'))
+  if (init?.signal?.aborted) abort()
+  else init?.signal?.addEventListener('abort', abort, { once: true })
+})
+
+test('单引擎超时按瞬态失败回退下一个候选并短冷却，不耗尽总预算', async () => {
+  const { tool } = await FreeSearchPlugin({}, { enabled:['bing','npm'], mode:'bing', fallback:['npm'], fallbackOn:['transient','unknown'], searchBudgetMs:1000, engineTimeoutMs:0, cache:false, extraTools:true })
+  let bingCalls = 0, npmCalls = 0
+  await withFetch(async (url, init) => {
+    if (String(url).includes('bing.com')) { bingCalls++; return hangUntilAborted(init) }
+    npmCalls++; return json(npmData)
+  }, async () => {
+    const started = Date.now()
+    const first = JSON.parse(await tool.web_search.execute({ query:'attempt timeout fallback' }, context()))
+    assert.equal(first.mode, 'single')
+    assert.equal(first.engine, 'npm')
+    assert.equal(first.fallback, true)
+    assert.equal(first.results[0].url, 'https://www.npmjs.com/package/react')
+    assert.ok(first.failures.some(x => /^bing: timed out after 0\.5s$/.test(x)))
+    assert.ok(Date.now() - started < 2000)
+    const second = JSON.parse(await tool.web_search.execute({ query:'attempt timeout fallback second' }, context()))
+    assert.equal(second.mode, 'single')
+    assert.equal(second.engine, 'npm')
+    assert.ok(second.failures.some(x => /bing is cooling down/.test(x)))
+  })
+  assert.equal(bingCalls, 1)
+  assert.equal(npmCalls, 2)
+})
+
+test('显式 engineTimeoutMs 生效并在原总预算内回退下一个候选', async () => {
+  const { tool } = await FreeSearchPlugin({}, { enabled:['ddg','wikipedia'], mode:'ddg', fallback:['wikipedia'], searchBudgetMs:5000, engineTimeoutMs:1000, cache:false, extraTools:true })
+  let ddgCalls = 0
+  await withFetch(async (url, init) => {
+    if (String(url).includes('duckduckgo.com')) { ddgCalls++; return hangUntilAborted(init) }
+    return json({ query: { pages: { 1: { title: 'Engine Timeout Wiki', extract: 'wiki snippet about timeouts' } } } })
+  }, async () => {
+    const started = Date.now()
+    const r = JSON.parse(await tool.web_search.execute({ query:'engine timeout fallback' }, context()))
+    assert.equal(r.mode, 'single')
+    assert.equal(r.engine, 'wikipedia')
+    assert.equal(r.fallback, true)
+    assert.ok(r.failures.some(x => /^ddg: timed out after 1s$/.test(x)))
+    assert.ok(Date.now() - started >= 900)
+  })
+  assert.equal(ddgCalls, 1)
+})
+
+test('总预算耗尽仍按总超时处理，且不给引擎写冷却', async () => {
+  const { tool } = await FreeSearchPlugin({}, { enabled:['pypi'], mode:'pypi', searchBudgetMs:1000, engineTimeoutMs:5000, cache:false, extraTools:true })
+  let calls = 0
+  let hang = true
+  await withFetch(async (url, init) => {
+    calls++
+    if (hang) return hangUntilAborted(init)
+    return json({ info: { name: 'demo', version: '1.0.0', summary: 'demo package', package_url: 'https://pypi.org/project/demo/' } })
+  }, async () => {
+    const started = Date.now()
+    const first = JSON.parse(await tool.web_search.execute({ query:'budget deadline no cooldown' }, context()))
+    assert.equal(first.mode, 'failed')
+    assert.ok(Date.now() - started >= 900)
+    hang = false
+    const second = JSON.parse(await tool.web_search.execute({ query:'budget deadline recovers' }, context()))
+    assert.equal(second.mode, 'single')
+    assert.equal(second.engine, 'pypi')
+    assert.equal(second.results[0].url, 'https://pypi.org/project/demo/')
+  })
+  assert.equal(calls, 2)
+})
+
+test('fallbackOn 不含 transient 时单引擎超时立即停止，不继续回退', async () => {
+  const { tool } = await FreeSearchPlugin({}, { enabled:['hex','github'], mode:'hex', fallback:['github'], fallbackOn:['auth','quota'], searchBudgetMs:1000, engineTimeoutMs:0, cache:false, extraTools:true })
+  let calls = 0
+  await withFetch(async (url, init) => {
+    calls++
+    if (String(url).includes('hex.pm')) return hangUntilAborted(init)
+    return json({ items: [{ html_url: 'https://github.com/a/b', full_name: 'a/b', description: 'demo' }] })
+  }, async () => {
+    await assert.rejects(tool.web_search.execute({ query:'attempt timeout stops fallback' }, context()), /Search stopped after hex failed \[transient\]: timed out after 0\.5s/)
+  })
+  assert.equal(calls, 1)
+})
+
+test('Multi 中单个挂起引擎按尝试超时退出并保留其他已完成来源', async () => {
+  const { tool } = await FreeSearchPlugin({}, { enabled:['npm','github'], mode:'auto', enPool:['npm','github'], searchProfile:'balanced', searchBudgetMs:1000, engineTimeoutMs:0, cache:false, extraTools:true })
+  let githubCalls = 0
+  await withFetch(async (url, init) => {
+    if (String(url).includes('api.github.com')) { githubCalls++; return hangUntilAborted(init) }
+    return json(npmData)
+  }, async () => {
+    const r = JSON.parse(await tool.web_search.execute({ query:'multi attempt timeout partial' }, context()))
+    assert.equal(r.mode, 'multi')
+    assert.equal(r.results[0].url, 'https://www.npmjs.com/package/react')
+    assert.ok(r.failures.some(x => /github: timed out after 0\.5s/.test(x)))
+  })
+  assert.equal(githubCalls, 1)
 })

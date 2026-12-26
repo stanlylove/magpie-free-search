@@ -1,3 +1,4 @@
+import { execFile } from 'node:child_process'
 import { lookup } from 'node:dns/promises'
 import { createHash, randomUUID } from 'node:crypto'
 import { isIP } from 'node:net'
@@ -106,6 +107,10 @@ const SEARCH_TIERS = {
 }
 const SEARCH_BUDGET_MIN_MS = 1000
 const SEARCH_BUDGET_MAX_MS = 120000
+const ENGINE_TIMEOUT_MIN_MS = 1000
+const ENGINE_TIMEOUT_MAX_MS = 60000
+const ENGINE_TIMEOUT_AUTO_MAX_MS = 10000
+const ATTEMPT_TIMEOUT_COOLDOWN_MS = 60000
 const MULTI_RESULTS_DEFAULT = 20
 const MULTI_RESULTS_MAX = 100
 const NAMES = {bing:'Bing',ddg:'DuckDuckGo', 'ddg-lite':'DuckDuckGo Lite',searxng:'SearXNG',wikipedia:'Wikipedia',github:'GitHub',hackernews:'Hacker News',npm:'npm',pypi:'PyPI',hex:'Hex.pm',openlibrary:'Open Library',crossref:'Crossref',arxiv:'arXiv',openalex:'OpenAlex',s2:'Semantic Scholar',pubmed:'PubMed',europepmc:'Europe PMC',dblp:'dblp',zenodo:'Zenodo',doaj:'DOAJ',chinaxiv:'ChinaXiv',openaire:'OpenAIRE',scholar:'学术聚合 Scholar',anysearch:'AnySearch',tavily:'Tavily',firecrawl:'Firecrawl',you:'You.com',exa:'Exa',parallel:'Parallel',keenable:'Keenable',brave:'Brave Search',zhipu:'智谱 Web Search',serpbase:'SerpBase',serper:'Serper',serply:'Serply',outcrawl:'Outcrawl',specstream:'SpecStream',tapline:'Tapline',searchapi:'SearchApi',serpapi:'SerpApi', 'deepseek-tools':'DeepSeek 原生搜索',perplexity:'Perplexity',tinyfish:'TinyFish',jina:'Jina Search',baidu:'百度千帆 AI 搜索',doubao:'豆包联网搜索',kimi:'Kimi 联网搜索',aliyun:'阿里云百炼搜索',metaso:'秘塔搜索',yuanbao:'腾讯元宝搜索',webz:'Webz.io 新闻搜索'}
@@ -115,6 +120,7 @@ const DEFAULTS = {
   mode: 'auto',
   searchProfile: 'off',
   searchBudgetMs: 0,
+  engineTimeoutMs: 0,
   qualityGate: 'off',
   enabled: AGGREGATE_ENGINES.filter(e => e !== 'searxng'),
   fallback: ['bing', 'ddg', 'ddg-lite', 'anysearch', 'tavily', 'you', 'wikipedia'],
@@ -127,6 +133,8 @@ const DEFAULTS = {
   cache: true,
   cacheMinutes: 5,
   extract: 'off',
+  extractCommand: '',
+  extractArgs: [],
   githubPrefix: '',
   maxResults: 8,
   multiMaxEngines: 0,
@@ -149,7 +157,7 @@ const DEFAULTS = {
   extraTools: false,
   toolbox: false,
 }
-const UA = 'magpie-free-search-port/0.14.2 (+https://github.com/stanlylove/magpie-free-search)'
+const UA = 'magpie-free-search-port/0.15.0 (+https://github.com/stanlylove/magpie-free-search)'
 const memory = new Map(), cooling = new Map(), documents = new Map()
 // Magpie accepts JSON Schema directly. Avoid Bun's implicit network install of
 // @opencode-ai/plugin when loading an unpacked local folder (20s host deadline).
@@ -215,6 +223,20 @@ const normalizeSearchBudgetMs = value => {
 export const effectiveSearchBudgetMs = (configured, profile) => {
   const ms = normalizeSearchBudgetMs(configured)
   return ms > 0 ? ms : tierOf(profile).budgetMs
+}
+// 0 / 空 / 非数字 / 负数 = 自动；正数夹在 1s..60s 并取整。
+export const normalizeEngineTimeoutMs = value => {
+  if (value === null || value === undefined || value === '') return 0
+  const n = Number(value)
+  if (!Number.isFinite(n) || n <= 0) return 0
+  return Math.min(Math.max(Math.round(n), ENGINE_TIMEOUT_MIN_MS), ENGINE_TIMEOUT_MAX_MS)
+}
+// 单引擎单次尝试超时上限（ms），永不超过总预算；0 = 自动（总预算一半，最多 10 秒）。
+export const effectiveAttemptTimeoutMs = ({ engineTimeoutMs = 0, budgetMs = 30000 } = {}) => {
+  const budget = Number(budgetMs) > 0 ? Number(budgetMs) : 30000
+  const explicit = normalizeEngineTimeoutMs(engineTimeoutMs)
+  const cap = explicit > 0 ? explicit : Math.min(ENGINE_TIMEOUT_AUTO_MAX_MS, Math.floor(budget / 2))
+  return Math.max(100, Math.min(cap, budget))
 }
 // 结果质量启发式（上游 1.3.5）：保守判断，只作为可观测信号或可选门控，
 // 不改变引擎自身的解析结果。阈值与上游一致。
@@ -286,12 +308,17 @@ function cfg(options) {
   o.cacheMinutes = Number.isFinite(cacheValue) ? Math.max(0, Math.min(60, Math.floor(cacheValue))) : 5
   o.searchProfile = normalizeSearchProfile(o.searchProfile)
   o.searchBudgetMs = normalizeSearchBudgetMs(o.searchBudgetMs)
+  o.engineTimeoutMs = normalizeEngineTimeoutMs(o.engineTimeoutMs)
   o.qualityGate = o.qualityGate === 'on' || o.qualityGate === true
   o.multiMaxEngines = Math.max(0, Math.min(20, Math.floor(Number(o.multiMaxEngines) || 0)))
   o.multiMinSources = Math.max(0, Math.min(10, Math.floor(Number(o.multiMinSources) || 0)))
   o.multiMaxResults = normalizeMultiMaxResults(o.multiMaxResults)
   o.keylessFirst = o.keylessFirst !== false
-  o.extract = o.extract === 'simple' ? 'simple' : 'off'
+  o.extract = ['simple', 'cli'].includes(o.extract) ? o.extract : 'off'
+  o.extractCommand = String(o.extractCommand ?? '').trim()
+  o.extractArgs = Array.isArray(o.extractArgs)
+    ? o.extractArgs.map(x => String(x))
+    : (typeof o.extractArgs === 'string' ? o.extractArgs.split(/\r?\n/).map(x => x.trim()).filter(Boolean) : [])
   o.githubPrefix = normalizeGithubPrefix(o.githubPrefix)
   o.deepseekMinScore = Math.max(0, Math.min(3, Number(o.deepseekMinScore) || 0))
   o.bingMarket = /^[a-z]{2}-[A-Z]{2}$/.test(String(o.bingMarket || '').trim()) ? String(o.bingMarket).trim() : ''
@@ -991,6 +1018,118 @@ function extractMainHtml(html) {
   } catch {
     return null
   }
+}
+const EXTRACT_CLI_TIMEOUT_MS = 15000
+const EXTRACT_CLI_MAX_BUFFER = 8 * 1024 * 1024
+// 子进程只继承启动所需的最小环境变量；宿主凭据、代理设置等留在父进程。
+const EXTRACT_CLI_ENV_NAMES = new Set(['PATH','TEMP','TMP','TMPDIR','HOME','USERPROFILE','SYSTEMROOT','SYSTEMDRIVE','WINDIR','COMSPEC','PATHEXT','LANG','LC_ALL','LC_CTYPE'])
+export function minimalExtractEnv(source = process.env) {
+  const env = {}
+  for (const [name, value] of Object.entries(source ?? {})) {
+    if (value === undefined) continue
+    if (EXTRACT_CLI_ENV_NAMES.has(name.toUpperCase())) env[name] = String(value)
+  }
+  return env
+}
+function classifyExtractCliError(error, signal, timedOut = false) {
+  if (signal?.aborted || error?.name === 'AbortError' || error?.code === 'ABORT_ERR') return { reason: 'cancelled' }
+  if (timedOut) return { reason: 'timeout' }
+  if (error?.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') return { reason: 'output-too-large' }
+  if (typeof error?.code === 'string') {
+    if (error.code === 'ENOENT') return { reason: 'not-found' }
+    return { reason: 'cannot-start', detail: error.code }
+  }
+  if (error?.signal) return { reason: 'signal', detail: String(error.signal) }
+  if (typeof error?.code === 'number') return { reason: 'nonzero', exitCode: error.code }
+  if (error?.killed) return { reason: 'timeout' }
+  return { reason: 'failed', detail: String(error?.message ?? error ?? 'unknown') }
+}
+/**
+ * Run an external extractor (stdin HTML -> stdout text/markdown) without a shell.
+ * Returns { ok: true, text } or { ok: false, reason, ... } so the caller can fall
+ * back to the built-in extractor instead of failing the page fetch.
+ */
+export function runExtractCli({
+  command,
+  args = [],
+  html = '',
+  signal,
+  timeoutMs = EXTRACT_CLI_TIMEOUT_MS,
+  maxBuffer = EXTRACT_CLI_MAX_BUFFER,
+  env = process.env,
+} = {}) {
+  return new Promise(resolve => {
+    const cmd = typeof command === 'string' ? command.trim() : ''
+    if (!cmd) { resolve({ ok: false, reason: 'empty-command' }); return }
+    if (signal?.aborted) { resolve({ ok: false, reason: 'cancelled' }); return }
+    let settled = false
+    let timedOut = false
+    let timer = null
+    const done = value => {
+      if (settled) return
+      settled = true
+      if (timer !== null) { clearTimeout(timer); timer = null }
+      resolve(value)
+    }
+    const commandArgs = Array.isArray(args) ? args.map(arg => String(arg)) : []
+    let child
+    try {
+      child = execFile(cmd, commandArgs, {
+        env: minimalExtractEnv(env),
+        killSignal: 'SIGKILL',
+        maxBuffer,
+        signal,
+        windowsHide: true,
+        encoding: 'utf8',
+      }, (error, stdout) => {
+        if (error) { done({ ok: false, ...classifyExtractCliError(error, signal, timedOut) }); return }
+        const text = String(stdout ?? '').trim()
+        if (text.length < EXTRACT_MIN_CHARS) { done({ ok: false, reason: 'too-short', length: text.length }); return }
+        done({ ok: true, text: text.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '\uFFFD') })
+      })
+    } catch (error) {
+      done({ ok: false, ...classifyExtractCliError(error, signal, timedOut) })
+      return
+    }
+    timer = setTimeout(() => {
+      timedOut = true
+      try { child.kill('SIGKILL') } catch {}
+    }, timeoutMs)
+    if (child?.stdin) {
+      // The child may exit or be killed before reading stdin; EPIPE is not an
+      // extraction failure.
+      child.stdin.on('error', () => {})
+      child.stdin.end(String(html ?? ''), 'utf8')
+    }
+  })
+}
+async function extractHtmlStage({
+  mode,
+  slim,
+  allowCli = true,
+  command,
+  args,
+  signal,
+  timeoutMs = EXTRACT_CLI_TIMEOUT_MS,
+  maxBuffer = EXTRACT_CLI_MAX_BUFFER,
+}) {
+  const fallbackToSimple = failure => {
+    const simple = extractMainHtml(slim)
+    const hasSimple = simple !== null && simple !== undefined
+    return { source: hasSimple ? 'simple' : 'slim', kind: 'html', content: hasSimple ? simple : slim, failure }
+  }
+  if (mode === 'simple') return fallbackToSimple(undefined)
+  if (mode === 'cli') {
+    if (!allowCli) return fallbackToSimple({ reason: 'not-html' })
+    const outcome = await runExtractCli({ command, args, html: slim, signal, timeoutMs, maxBuffer })
+    if (outcome.ok) return { source: 'cli', kind: 'text', content: outcome.text }
+    if (outcome.reason === 'cancelled' && signal?.aborted) {
+      if (typeof signal.throwIfAborted === 'function') signal.throwIfAborted()
+      throw signal.reason instanceof Error ? signal.reason : Error('Aborted')
+    }
+    return fallbackToSimple(outcome)
+  }
+  return { source: 'slim', kind: 'html', content: slim }
 }
 function retryAfterHint(res) {
   const value=String(res?.headers?.get?.('retry-after')??'').trim()
@@ -1860,14 +1999,22 @@ async function fetchPublicPage(url,o,signal) {
       await assertPublicHost(u)
       const requestTarget=new URL(githubRequestUrl(u.href,o.githubPrefix))
       if(requestTarget.href!==u.href)await assertPublicHost(requestTarget)
-      const r=await fetch(requestTarget.href,{signal:ctrl.signal,redirect:'manual',headers:{'User-Agent':'Mozilla/5.0 (compatible; MagpieFreeSearch/0.14.2; +https://github.com/stanlylove/magpie-free-search)'}})
+      const r=await fetch(requestTarget.href,{signal:ctrl.signal,redirect:'manual',headers:{'User-Agent':'Mozilla/5.0 (compatible; MagpieFreeSearch/0.15.0; +https://github.com/stanlylove/magpie-free-search)'}})
       if(r.status>=300&&r.status<400) { const location=r.headers.get('location');await discardResponse(r);if(!location)throw Error('Redirect without Location');u=safeUrl(restoreGithubUrl(new URL(location,requestTarget).href,o.githubPrefix));continue }
       if(!r.ok) { const error=Object.assign(Error(`HTTP ${r.status}${retryAfterHint(r)}`),{status:r.status,retryAfter:r.headers.get('retry-after')||''});await discardResponse(r);throw error }
       if(Number(r.headers.get('content-length')||0)>1000000) { await discardResponse(r);throw Error('Page too large') }
       if(!TEXT_CONTENT_TYPE.test(r.headers.get('content-type')||'')) { await discardResponse(r);throw Error('Only text pages are supported') }
       const html=await readLimited(r,1000000)
       const slim=slimHtml(html)
-      const content=text(o.extract==='simple'?(extractMainHtml(slim)??slim):slim,16000)
+      const extracted=await extractHtmlStage({
+        mode:o.extract,
+        slim,
+        allowCli:/html/i.test(r.headers.get('content-type')||'')&&html.length>=EXTRACT_MIN_CHARS,
+        command:o.extractCommand,
+        args:o.extractArgs,
+        signal:ctrl.signal,
+      })
+      const content=text(extracted.content,16000)
       // A script-driven shell (a search landing page, a JS-only site) has a 200
       // status but no readable body. Returning it as a document made research
       // count empty pages as evidence and raise its quality score.
@@ -1894,7 +2041,7 @@ async function fetchOaText(url, o, signal) {
     for (let i = 0; i < 4; i += 1) {
       if (blocked(u.href, o)) throw Error('Domain blocked')
       await assertPublicHost(u)
-    const r = await fetch(u.href, { signal: ctrl.signal, redirect: 'manual', headers: { 'User-Agent': `Mozilla/5.0 (compatible; MagpieFreeSearch/0.14.2; +https://github.com/stanlylove/magpie-free-search)`, accept: 'text/html,application/xhtml+xml,application/xml,text/plain;q=0.8,*/*;q=0.5' } })
+    const r = await fetch(u.href, { signal: ctrl.signal, redirect: 'manual', headers: { 'User-Agent': `Mozilla/5.0 (compatible; MagpieFreeSearch/0.15.0; +https://github.com/stanlylove/magpie-free-search)`, accept: 'text/html,application/xhtml+xml,application/xml,text/plain;q=0.8,*/*;q=0.5' } })
       if (r.status >= 300 && r.status < 400) {
         const location = r.headers.get('location')
         await discardResponse(r)
@@ -2185,6 +2332,31 @@ function redactError(error, key = '') {
   for (const prop of ['status', 'retryAfter', 'code', 'baiduCode', 'failureClass']) if (error[prop] !== undefined) copy[prop] = error[prop]
   return copy
 }
+// Race a startFn promise against an AbortSignal. Some engine runners ignore
+// the signal and never settle; the outer race still releases the caller at the
+// attempt deadline. Late settlements are swallowed (no unhandled rejection).
+export function runWithSignalAbort(startFn, signal) {
+  if (!signal) return Promise.resolve().then(startFn)
+  return new Promise((resolve, reject) => {
+    let settled = false
+    const finish = (fn, value) => {
+      if (settled) return
+      settled = true
+      signal.removeEventListener('abort', onAbort)
+      fn(value)
+    }
+    const onAbort = () => {
+      const reason = signal.reason instanceof Error ? signal.reason : Error('aborted')
+      finish(reject, reason)
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+    Promise.resolve().then(startFn).then(
+      value => finish(resolve, value),
+      error => finish(reject, error),
+    )
+    if (signal.aborted) onAbort()
+  })
+}
 async function one(engine,q,o,signal,timeRange,key='') {
   if(!ENGINE_SET.has(engine)) throw Error('Unknown engine')
   q=String(q??'').trim()
@@ -2267,6 +2439,9 @@ async function search(q,o,signal,{engine,timeRange,multi=false,strict=false}={})
   const budget=new AbortController(), timer=setTimeout(()=>budget.abort(timeoutError()),budgetMs)
   const onAbort=()=>budget.abort(cancelError());signal?.addEventListener('abort',onAbort,{once:true})
   if(signal?.aborted)budget.abort(cancelError())
+  const deadline=startedAt+budgetMs
+  const attemptCapMs=effectiveAttemptTimeoutMs({engineTimeoutMs:o.engineTimeoutMs,budgetMs})
+  const attemptSeconds=ms=>Math.round(ms/100)/10
   const attempted=[], failures=[]
   const buildMeta=(engineUsed,results,quality,degraded=false)=>({
     engineUsed:engineUsed||'',
@@ -2285,6 +2460,30 @@ async function search(q,o,signal,{engine,timeRange,multi=false,strict=false}={})
   const force=engine&&ACADEMIC_ENGINES.includes(engine)&&!baseAvailable.includes(engine)
   const available=force?[...baseAvailable,engine]:baseAvailable
   const runOptions=force?{...o,enabled:available}:o
+  const runAttempt=async e=>{
+    if(signal?.aborted)throw cancelError()
+    if(budget.signal.aborted)throw timeoutError()
+    const remaining=deadline-Date.now()
+    if(remaining<=0){budget.abort(timeoutError());throw timeoutError()}
+    const capMs=Math.max(100,Math.min(attemptCapMs,remaining))
+    const attemptLimited=attemptCapMs<remaining
+    const capSeconds=attemptSeconds(capMs)
+    const ctrl=attemptLimited?new AbortController():null
+    const attemptTimer=attemptLimited?setTimeout(()=>ctrl.abort(Object.assign(Error(`timed out after ${capSeconds}s`),{name:'TimeoutError'})),Math.min(remaining,capMs)):null
+    const attemptSignal=ctrl?AbortSignal.any([budget.signal,ctrl.signal]):budget.signal
+    try{
+      return await runWithSignalAbort(()=>one(e,q,runOptions,attemptSignal,timeRange),attemptSignal)
+    }catch(error){
+      if(ctrl?.signal.aborted&&!budget.signal.aborted&&!signal?.aborted){
+        const failure=Error(`timed out after ${capSeconds}s`)
+        failure.failureClass='transient'
+        failure.attemptTimedOut=true
+        cooling.set(`${e}:${EMPTY_KEY_IDENTITY}`,{until:Date.now()+ATTEMPT_TIMEOUT_COOLDOWN_MS,failureClass:'transient'})
+        throw failure
+      }
+      throw error
+    }finally{if(attemptTimer)clearTimeout(attemptTimer)}
+  }
   const configuredMode=String(o.mode ?? '').trim()
   const routeProfile=engine||multi?'off':normalizeSearchProfile(o.searchProfile)
   const profileApplies=routeProfile!=='off'&&(configuredMode===''||configuredMode==='auto'||configuredMode==='multi')
@@ -2296,7 +2495,7 @@ async function search(q,o,signal,{engine,timeRange,multi=false,strict=false}={})
     const maxEngines=effectiveMaxEngines(o.multiMaxEngines,effectiveProfile)
     const chosen=[...(pool.length?pool:available).slice(0,maxEngines>0?maxEngines:undefined)]
     const settled=new Array(chosen.length)
-    const jobs=chosen.map((e,i)=>one(e,q,runOptions,budget.signal,timeRange).then(
+    const jobs=chosen.map((e,i)=>runAttempt(e).then(
       value=>{settled[i]={status:'fulfilled',value}},
       reason=>{settled[i]={status:'rejected',reason}},
     ))
@@ -2325,7 +2524,7 @@ async function search(q,o,signal,{engine,timeRange,multi=false,strict=false}={})
       if(ok.length>=target)break
       if(chosenSet.has(e))continue
       attempted.push(e)
-      try{const hit=await one(e,q,runOptions,budget.signal,timeRange);if(signal?.aborted)throw cancelError();chosen.push(e);chosenSet.add(e);ok.push(hit.results)}
+      try{const hit=await runAttempt(e);if(signal?.aborted)throw cancelError();chosen.push(e);chosenSet.add(e);ok.push(hit.results)}
       catch(err){if(signal?.aborted)throw cancelError();failures.push(`${e}: ${err?.message??String(err)}`);if(budget.signal.aborted)break}
     }
     if(signal?.aborted)throw cancelError()
@@ -2344,7 +2543,7 @@ async function search(q,o,signal,{engine,timeRange,multi=false,strict=false}={})
     if(signal?.aborted)throw cancelError()
     if(budget.signal.aborted)break
     try {
-      const hit=await one(e,q,runOptions,budget.signal,timeRange)
+      const hit=await runAttempt(e)
       if(signal?.aborted)throw cancelError()
       attempted.push(e)
       const quality=assessResultQuality({query:q,sources:hit.results})

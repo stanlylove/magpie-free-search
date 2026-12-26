@@ -453,6 +453,36 @@ input::placeholder {
   opacity: 1;
 }
 
+textarea {
+  width: 100%;
+  min-width: 0;
+  min-height: 64px;
+  padding: 7px 9px;
+  border: 1px solid var(--fs-border-strong);
+  border-radius: var(--fs-radius-sm);
+  background: var(--fs-surface);
+  color: var(--fs-fg);
+  font: inherit;
+  line-height: 1.4;
+  resize: vertical;
+  transition: border-color var(--fs-transition), box-shadow var(--fs-transition), background-color var(--fs-transition);
+}
+
+textarea:hover {
+  border-color: var(--fs-accent-border);
+}
+
+textarea:focus-visible {
+  outline: none;
+  border-color: var(--fs-focus);
+  box-shadow: 0 0 0 3px var(--fs-focus-ring);
+}
+
+textarea::placeholder {
+  color: var(--fs-faint);
+  opacity: 1;
+}
+
 input[type="number"] {
   text-align: right;
   font-variant-numeric: tabular-nums;
@@ -858,6 +888,7 @@ button[aria-busy="true"]::after {
   .checks label,
   input:not([type="checkbox"]),
   select,
+  textarea,
   button {
     border: 1px solid ButtonText;
   }
