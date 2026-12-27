@@ -216,7 +216,7 @@ node --test test.mjs
 
 ## 上游与许可
 
-本项目使用 MIT + No Capture License (MITNC-1.1)（SPDX：`LicenseRef-MITNC-1.1`，源码可用许可，非 OSI 开源），详见 [`LICENSE`](LICENSE)。该许可证文本来自 [`the-shop/mitnc`](https://github.com/the-shop/mitnc/blob/v1.1/LICENSE) `v1.1`（提交 `8dea197`）；自 `0.15.2` 起由 MITNC-1.0 升级采用，再分发或衍生作品需保留版权声明、完整许可证与 SPDX 标识，并遵守 Section 1（通知与权利管理信息）和 Section 2（NO CAPTURE EXCLUSION）条款。
+本项目使用 MIT + No Capture License (MITNC-1.1)；自 `0.15.2` 起由 MITNC-1.0 升级采用，再分发或衍生作品需保留版权声明、完整许可证与 SPDX 标识，并遵守 Section 1（通知与权利管理信息）和 Section 2（NO CAPTURE EXCLUSION）条款。
 
 Magpie 通过 GitHub topic `magpie-plugin` 和 `package.json` 的 `keywords` 发现插件，仓库需保留 `magpie-plugin` topic。
 
