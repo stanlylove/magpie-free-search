@@ -1,9 +1,9 @@
 // 普通脚本而非 module：Magpie 的沙盒 iframe 可能具有不透明 origin，module 加载会触发 CORS。
 ;(async () => {
-  const ids = ['bing','ddg','ddg-lite','searxng','so360-baike','so360-image','so360-news','wikipedia','github','hackernews','npm','pypi','hex','openlibrary','crossref','arxiv','anysearch','tavily','firecrawl','you','exa','parallel','keenable']
-  const optIn = ['searxng','so360-baike','so360-image','so360-news']
+  const ids = ['bing','ddg','ddg-lite','searxng','degoog','so360','baidu-html','sogou','wechat','toutiao','so360-baike','so360-image','so360-news','wikipedia','github','hackernews','npm','pypi','hex','openlibrary','crossref','arxiv','anysearch','tavily','firecrawl','you','exa','parallel','keenable','agy']
+  const optIn = ['searxng','so360-baike','so360-image','so360-news','degoog','so360','baidu-html','sogou','wechat','toutiao','agy']
   const scholar = ['openalex','s2','pubmed','europepmc','dblp','zenodo','doaj','chinaxiv','openaire','scholar']
-  const keyed = ['brave','zhipu','serpbase','serper','serply','outcrawl','specstream','tapline','searchapi','serpapi','deepseek-tools','perplexity','tinyfish','jina','baidu','doubao','kimi','aliyun','metaso','yuanbao','webz']
+  const keyed = ['brave','zhipu','serpbase','serper','serply','outcrawl','specstream','tapline','searchapi','serpapi','deepseek-tools','deepseek-official','perplexity','tinyfish','jina','baidu','doubao','kimi','aliyun','metaso','yuanbao','webz','google','yandex','zhihu_global','zhihu_site','openai','gemini','claude']
   const failureClasses = [
     ['quota','额度/预算耗尽'],
     ['auth','鉴权失败'],
@@ -17,13 +17,15 @@
     ['advanced_search','高级搜索','按天、周、月或年筛选时间范围'],
     ['multi_search','并发搜索','并发多个来源并合并重复链接'],
     ['image_search','图片搜索','以图搜图或按文字找图；免密钥可用百度识图'],
-    ['platform_search','平台搜索','GitHub、Hacker News、npm、PyPI、Wikipedia'],
-    ['domain_search','领域搜索','软件包、图书、论文和代码仓库'],
+    ['platform_search','平台搜索','GitHub、HN、npm、PyPI、Wikipedia，以及 V2EX、Bilibili、Reddit、Stack Overflow、掘金、豆瓣、Qiita、YouTube、Vimeo、X'],
+    ['domain_search','领域搜索','软件包、图书、论文、代码仓库，以及安全、金融、事实、新闻、法律等 29 个免密钥垂直源'],
     ['web_fetch','网页抓取','读取公开网页正文，拦截私网地址'],
+    ['parallel_fetch','Parallel 抓取','经 Parallel 抓取单个公开网页全文（默认关闭）'],
     ['research','研究','搜索并抓取最多 3 个页面，生成证据包'],
     ['free_search_test','引擎诊断','对已启用引擎发起真实测试请求'],
     ['cache_search','缓存检索','搜索本进程缓存的结果和正文'],
     ['file_search','本地文件搜索','只读搜索本地文本文件，支持关键词或正则'],
+    ['local_html_search','本地 HTML 搜索','只读搜索本地 HTML 的标题、描述与正文；增量索引'],
     ['video_search','视频搜索','Bing Videos 与 DuckDuckGo Videos'],
     ['weather','天气','Open-Meteo 当前天气和最多 7 天预报'],
     ['scholar_fulltext','学术全文','按 DOI、URL 或检索词抓取开放获取全文'],
@@ -55,6 +57,7 @@
     multiMaxResults:20,
     keylessFirst:true,
     searxngUrl:'',
+    degoogInstances:[],
     tavilyBaseUrl:'',
     perplexityBaseUrl:'',
     perplexityModel:'',
@@ -66,6 +69,16 @@
     deepseekSnippetMax:600,
     deepseekSnippetBudget:0,
     deepseekMinScore:0,
+    googleCseId:'',
+    yandexFolderId:'',
+    yandexSearchType:'auto',
+    openaiModel:'',
+    openaiBaseUrl:'',
+    geminiModel:'',
+    geminiBaseUrl:'',
+    claudeModel:'',
+    claudeBaseUrl:'',
+    parallelFetch:'off',
     disabledTools:[],
     extraTools:false,
     toolbox:false,
@@ -139,6 +152,7 @@
     fallbackOn: [...$('fallbackOn').querySelectorAll('input:checked')].map(x => x.value),
     engines: [...$('engines').querySelectorAll('input:checked')].map(x => x.value),
     searxngUrl: $('searxngUrl').value,
+    degoogInstances: $('degoogInstances').value,
     tavilyBaseUrl: $('tavilyBaseUrl').value,
     perplexityBaseUrl: $('perplexityBaseUrl').value,
     perplexityModel: $('perplexityModel').value,
@@ -149,6 +163,16 @@
     yuanbaoSite: $('yuanbaoSite').value,
     deepseekSnippetMax: $('deepseekSnippetMax').value,
     deepseekSnippetBudget: $('deepseekSnippetBudget').value,
+    googleCseId: $('googleCseId').value,
+    yandexFolderId: $('yandexFolderId').value,
+    yandexSearchType: $('yandexSearchType').value,
+    openaiModel: $('openaiModel').value,
+    openaiBaseUrl: $('openaiBaseUrl').value,
+    geminiModel: $('geminiModel').value,
+    geminiBaseUrl: $('geminiBaseUrl').value,
+    claudeModel: $('claudeModel').value,
+    claudeBaseUrl: $('claudeBaseUrl').value,
+    parallelFetch: $('parallelFetch').value,
     extraTools: $('extraTools').checked,
     toolbox: $('toolbox').checked,
     disabledTools: [...$('tools').querySelectorAll('input:not(:checked)')].map(x => x.value),
@@ -203,10 +227,10 @@
     setupFilter('scholarFilter', 'scholarFilterClear', 'scholarFilterCount', 'scholarFilterEmpty', 'scholar')
     setupFilter('keyedFilter', 'keyedFilterClear', 'keyedFilterCount', 'keyedFilterEmpty', 'keyed')
     const render = value => {
-      for (const id of ['mode','searchProfile','safeSearch','cacheMinutes','maxResults','searchBudgetMs','engineTimeoutMs','bingMarket','multiMaxEngines','multiMinSources','multiMaxResults','deepseekSnippetMax','deepseekSnippetBudget','deepseekMinScore','searxngUrl','tavilyBaseUrl','perplexityBaseUrl','perplexityModel','deepseekBaseUrl','zhipuSearchEngine','metasoScope','yuanbaoMode','yuanbaoSite','githubPrefix']) $(id).value = value[id] ?? ''
+      for (const id of ['mode','searchProfile','safeSearch','cacheMinutes','maxResults','searchBudgetMs','engineTimeoutMs','bingMarket','multiMaxEngines','multiMinSources','multiMaxResults','deepseekSnippetMax','deepseekSnippetBudget','deepseekMinScore','searxngUrl','tavilyBaseUrl','perplexityBaseUrl','perplexityModel','deepseekBaseUrl','zhipuSearchEngine','metasoScope','yuanbaoMode','yuanbaoSite','githubPrefix','googleCseId','yandexFolderId','yandexSearchType','openaiModel','openaiBaseUrl','geminiModel','geminiBaseUrl','claudeModel','claudeBaseUrl','parallelFetch']) $(id).value = value[id] ?? ''
       if (!['off','fast','balanced','deep'].includes($('searchProfile').value)) $('searchProfile').value = 'off'
       const list = id => Array.isArray(value[id]) ? value[id] : defaults[id]
-      for (const id of ['zhPool','enPool','fallback','blockedDomains']) $(id).value = list(id).join(', ')
+      for (const id of ['zhPool','enPool','fallback','blockedDomains','degoogInstances']) $(id).value = list(id).join(', ')
       $('cache').checked = value.cache !== false
       $('extract').value = ['off','simple','cli'].includes(value.extract) ? value.extract : 'off'
       $('extractCommand').value = typeof value.extractCommand === 'string' ? value.extractCommand : ''
@@ -244,12 +268,12 @@
       status('正在保存…', 'info')
       try {
         const next = { ...o }
-        for (const id of ['mode','searchProfile','safeSearch','bingMarket','searxngUrl','tavilyBaseUrl','perplexityBaseUrl','perplexityModel','deepseekBaseUrl','zhipuSearchEngine','metasoScope','yuanbaoSite','githubPrefix']) next[id] = $(id).value.trim()
+        for (const id of ['mode','searchProfile','safeSearch','bingMarket','searxngUrl','tavilyBaseUrl','perplexityBaseUrl','perplexityModel','deepseekBaseUrl','zhipuSearchEngine','metasoScope','yuanbaoSite','githubPrefix','googleCseId','yandexFolderId','yandexSearchType','openaiModel','openaiBaseUrl','geminiModel','geminiBaseUrl','claudeModel','claudeBaseUrl','parallelFetch']) next[id] = $(id).value.trim()
         const cacheMinutesValue = $('cacheMinutes').value.trim()
         next.cacheMinutes = cacheMinutesValue === '' ? '' : Number(cacheMinutesValue)
         for (const id of ['maxResults','searchBudgetMs','engineTimeoutMs','multiMaxEngines','multiMinSources','multiMaxResults','deepseekSnippetMax','deepseekSnippetBudget','deepseekMinScore']) next[id] = Number($(id).value)
         next.yuanbaoMode = Number($('yuanbaoMode').value)
-        for (const id of ['zhPool','enPool','fallback','blockedDomains']) next[id] = split($(id).value)
+        for (const id of ['zhPool','enPool','fallback','blockedDomains','degoogInstances']) next[id] = split($(id).value)
         next.cache = $('cache').checked
         const extractValue = $('extract').value
         next.extract = ['off','simple','cli'].includes(extractValue) ? extractValue : 'off'
@@ -273,6 +297,14 @@
         if (next.bingMarket && !/^[a-z]{2}-[A-Z]{2}$/.test(next.bingMarket)) throw new Error('Bing 市场应留空或使用 zh-CN / en-US 这类格式')
         if (next.searxngUrl && !/^https?:\/\//i.test(next.searxngUrl)) throw new Error('SearXNG 地址必须以 http:// 或 https:// 开头')
         if (next.enabled.includes('searxng') && !next.searxngUrl) throw new Error('启用 SearXNG 时请填写实例地址')
+        if (next.degoogInstances.some(item => !/^https?:\/\//i.test(item))) throw new Error('Degoog 实例地址必须以 http:// 或 https:// 开头，多个用逗号分隔')
+        if (next.enabled.includes('degoog') && !next.degoogInstances.length) throw new Error('启用 Degoog 时请至少填写一个自建实例地址')
+        for (const [label, key] of [['OpenAI', 'openaiBaseUrl'], ['Gemini', 'geminiBaseUrl'], ['Claude', 'claudeBaseUrl']]) {
+          if (!next[key]) continue
+          let endpoint
+          try { endpoint = new URL(next[key]) } catch { throw new Error(`${label} 端点格式无效`) }
+          if (!['http:', 'https:'].includes(endpoint.protocol) || endpoint.username || endpoint.password) throw new Error(`${label} 端点必须是无凭据的 http(s) 地址`)
+        }
         if (next.tavilyBaseUrl) {
           let endpoint
           try { endpoint = new URL(next.tavilyBaseUrl) } catch { throw new Error('Tavily 端点格式无效') }

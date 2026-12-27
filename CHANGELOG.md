@@ -2,6 +2,35 @@
 
 本项目的插件版本、Git 标签和 GitHub Release 使用同一个版本号。每条记录同时标注本次同步的上游 `DDDMUC/dsh-free-search` 版本与提交，便于核对移植范围。
 
+## 0.16.0 — 2026-12-27
+
+上游基线：`DDDMUC/dsh-free-search` `1.5.6`（提交 `37a793f`）
+
+### 新增
+
+- 移植上游 HTML SERP 家族：`baidu-html`（百度网页）、`so360`（360 搜索）、`sogou`（搜狗）、`wechat`（微信文章 · 搜狗）、`toutiao`（今日头条），含反爬页面检测与搜狗签名 `/link` 中间页解析（最多 6 条，失败保留原链）。均为可选来源，不进入默认聚合池。
+- 移植上游新 API 来源：`degoog`（自建实例轮询，可选 Bearer 密钥）、`google`（Custom Search，分页最多 30 条与 `dateRestrict`）、`yandex`（Base64 XML、`Api-Key`、folderId、429 `retry-after`）、`deepseek-official`（Anthropic 兼容 Messages + `deepseek_web_search`）、`zhihu_global` / `zhihu_site`（MCP `global_search` / `zhihu_search`）、`openai`（Responses `web_search`）、`gemini`（Interactions `google_search`）、`claude`（Messages `web_search_20250305`）、`agy`（本地 Antigravity CLI，25 秒超时与取消支持）。
+- 新增第 16 个扩展工具 `local_html_search`（工具箱 mode `html`）：只读搜索本地 HTML 的标题、H1–H3、描述与正文；UTF-8 / GBK / GB2312 / GB18030 / UTF-16 / windows-1252 解码；CJK unigram + bigram 分词；优先 `node:sqlite` FTS5 增量索引（按 `(mtime, size)` 复用、删除消失文件），不可用时回退纯 JS BM25；跳过隐藏目录、依赖目录、敏感文件、符号链接与超大文件。
+- 新增第 17 个扩展工具 `parallel_fetch`：经 `https://mcp.parallel.ai/mcp` 的 `web_fetch` 抓取单个公开网页全文，支持 SSE / JSON、8 MB 上限与 429 冷却；`parallelFetch` 取 `off` / `keyless` / `keyed`，默认 `off`。`web_fetch` 在直连失败时按该开关回退，但只发送无查询参数、无凭据的公网 URL，直连 401/407 不回退，keyed 密钥只从进程环境变量 `PARALLEL_API_KEY` 读取。
+- 移植上游 `platform_search` 的 10 个平台来源：V2EX、Bilibili、Reddit、Stack Overflow、掘金、豆瓣、Qiita、YouTube、Vimeo、X（本地 Grok CLI）。它们只在 `platform_search` 内可达，不注册为 Magpie 搜索 API。
+- 移植上游 `domain_search` 的 29 个免密钥领域来源：crates、github_releases、endoflife、registries（Maven / RubyGems / Go / Homebrew / Docker / Packagist / NuGet）、huggingface、nvd、osv、cisakev、yahoofinance、coingecko、frankfurter、sec_edgar、imf、cfets、cninfo、worldbank、wikidata、holidays、worldclock、openmeteo、rdap、gleif、googlenews、gdelt、aihot、federalregister、courtlistener、openlegaldata、uk_legislation。同样只在 `domain_search` 内可达。
+- 移植上游 `search_quality.js` 的不确定性标注：搜索 `meta.uncertainty` 给出 `level` 与语言匹配的 `notes`（空结果 / 单源 / 同站 / 仅两源 / 时间过滤无日期 / 部分失败 / 聚合站）。
+
+### 兼容与安全
+
+- 来源计数：独立来源 54 → 69（免密钥 33 → 40，需密钥 21 → 29），聚合候选 23 → 30（默认启用仍为 19），`search` hook 入口 55 → 70；扩展工具 15 → 17，工具箱长尾工具 12 → 13。
+- 平台与领域来源复用现有 `request` / `postJson` / `requestGithubJson` / `clean` / `safeResultUrl` / `blocked`，因此同样遵守 `blockedDomains`、结果 URL 白名单、超时、响应大小上限与取消信号；它们共用现有 50 条结果缓存，键包含配置指纹。
+- `agy` 与 X 的 Grok CLI 只在用户显式点名 `agy` / `x` 时执行本地命令；使用临时工作目录、`windowsHide`、超时与取消，不继承调用方参数。
+- `google` 的密钥按上游行为放在查询参数中，属于已知差异；其余新增需密钥来源只通过请求头传密钥。错误信息继续经 `redactSecrets` 脱敏。
+- 未新增运行时依赖；模块顶层仍只导出 `FreeSearchPlugin` 一个函数入口，新增辅助函数全部通过非函数 `internals` 暴露。
+- 设置页新增 Degoog 实例、Google CSE ID、Yandex folderId / searchType、OpenAI / Gemini / Claude 模型与端点、Parallel 抓取模式的字段与校验；`package.json` 版本、UA、`magpie.summary`、README 计数同步到 `0.16.0`。
+
+### 未移植（DSH 专用）
+
+- Deep Research v2 与 `lib_research.js`：依赖 DSH `sessionController` / `workspaceRegistry` / 宿主模型与子代理。
+- 活动面板与 payload 存储、会话级 `sessionEnginePolicy`、DSH React 设置页 / 侧栏标签 / `/free-search-engine` 命令。
+- 浏览器 / Moli 无头抓取层、`ask_user_question` 与 `tools/post-execute`（因此 `parallelFetch` 没有 `ask` 档）、多密钥轮换 `quotaKeyFailover`、npm 第三方扩展引擎安装器。
+
 ## 0.15.3 — 2026-12-27
 
 上游基线：`DDDMUC/dsh-free-search` `1.5.6`（提交 `37a793f`）

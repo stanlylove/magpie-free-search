@@ -17,11 +17,11 @@ test('Magpie 只声明 settings 面板，不注册独立插件页面', () => {
   const p = JSON.parse(readFileSync(new URL('./package.json', import.meta.url)))
   assert.equal(p.magpie.name, '免费搜索')
   assert.ok(Buffer.byteLength(p.magpie.name, 'utf8') <= 80)
-  assert.match(p.magpie.summary.zh, /54/)
-  assert.match(p.magpie.summary.zh, /21/)
+  assert.match(p.magpie.summary.zh, /69/)
+  assert.match(p.magpie.summary.zh, /29/)
   assert.ok(Buffer.byteLength(p.magpie.summary.zh, 'utf8') <= 300)
   assert.ok(p.magpie.summary.en)
-  assert.equal(p.version, '0.15.3')
+  assert.equal(p.version, '0.16.0')
   assert.equal(p.magpie.panels[0].slot, 'settings')
   assert.equal(p.magpie.panels[0].file, 'page/index.html')
   assert.equal(p.magpie.page, undefined)
@@ -76,8 +76,8 @@ test('Tavily HTTP 432 归类为额度耗尽，而不是未知失败', () => {
 
 test('工具注册、定向搜索与缓存命中', async () => {
   const { tool } = await FreeSearchPlugin({}, { enabled: ['npm'], mode: 'npm', extraTools:true })
-  assert.equal(Object.keys(tool).length, 15)
-  for (const id of ['web_search','advanced_search','multi_search','image_search','platform_search','domain_search','web_fetch','research','free_search_test','cache_search','file_search','video_search','weather','scholar_fulltext','scholar_citations'])
+  assert.equal(Object.keys(tool).length, 17)
+  for (const id of ['web_search','advanced_search','multi_search','image_search','platform_search','domain_search','web_fetch','parallel_fetch','research','free_search_test','cache_search','file_search','local_html_search','video_search','weather','scholar_fulltext','scholar_citations'])
     assert.match(tool[id].description, /^免费搜索（Free Search）：/, id)
   assert.match(tool.web_fetch.description, /私网/)
   assert.deepEqual(tool.web_search.args.required,['query'])
@@ -95,7 +95,7 @@ test('工具注册、定向搜索与缓存命中', async () => {
 test('Magpie 原生 search hook 免密钥注册、尊重结果数量', async () => {
   const hooks = await FreeSearchPlugin({}, {enabled:['npm'],mode:'npm'})
   assert.equal(hooks.tool,undefined)
-  assert.equal(Object.keys(hooks.search).length,55)
+  assert.equal(Object.keys(hooks.search).length,70)
   assert.equal(hooks.search.free.keyOptional,true)
   let calls = 0
   await withFetch(async()=>{ calls++; return json(npmData) },async()=>{
@@ -400,15 +400,15 @@ test('Bing 结果解包跳转链接并返回真实来源', async () => {
   })
 })
 
-test('21 个密钥来源均默认关闭，注册为独立搜索 API 且要求密钥', async () => {
+test('29 个密钥来源均默认关闭，注册为独立搜索 API 且要求密钥', async () => {
   const hooks=await FreeSearchPlugin({}, {enabled:[]})
-  const keyed=['brave','zhipu','serpbase','serper','serply','outcrawl','specstream','tapline','searchapi','serpapi','deepseek-tools','perplexity','tinyfish','jina','baidu','doubao','kimi','aliyun','metaso','yuanbao','webz']
+  const keyed=['brave','zhipu','serpbase','serper','serply','outcrawl','specstream','tapline','searchapi','serpapi','deepseek-tools','deepseek-official','perplexity','tinyfish','jina','baidu','doubao','kimi','aliyun','metaso','yuanbao','webz','google','yandex','zhihu_global','zhihu_site','openai','gemini','claude']
   for(const id of keyed){
     assert.equal(hooks.search[id].keyOptional,false,id)
     assert.match(hooks.search[id].keysURL,/^https:\/\//,id)
   }
   assert.equal(hooks.search.free.keyOptional,true)
-  const aggregateIds=['bing','ddg','ddg-lite','searxng','so360-baike','so360-image','so360-news','wikipedia','github','hackernews','npm','pypi','hex','openlibrary','crossref','arxiv','anysearch','tavily','firecrawl','you','exa','parallel','keenable']
+  const aggregateIds=['bing','ddg','ddg-lite','searxng','degoog','so360','baidu-html','sogou','wechat','toutiao','so360-baike','so360-image','so360-news','wikipedia','github','hackernews','npm','pypi','hex','openlibrary','crossref','arxiv','anysearch','tavily','firecrawl','you','exa','parallel','keenable','agy']
   assert.equal(Object.keys(hooks.search).length,aggregateIds.length+10+keyed.length+1)
   await withFetch(async()=>{throw Error('network must not be called')},async()=>{
     for(const id of keyed)await assert.rejects(hooks.search[id].execute({query:'missing key',count:1,key:''},context()),/requires an API key/)
@@ -1260,15 +1260,15 @@ test('扩展工具可单独关闭，未勾选的工具不会注册', async () =>
   assert.equal(tool.weather,undefined)
   assert.equal(tool.video_search,undefined)
   assert.ok(tool.web_search)
-  assert.equal(Object.keys(tool).length,13)
+  assert.equal(Object.keys(tool).length,15)
 })
 
-test('工具箱模式用 extra_search 收敛 12 个长尾工具并校验参数', async () => {
+test('工具箱模式用 extra_search 收敛 13 个长尾工具并校验参数', async () => {
   const { tool } = await FreeSearchPlugin({}, { enabled:['npm'], mode:'npm', extraTools:true, toolbox:true })
-  assert.deepEqual(Object.keys(tool).sort(), ['advanced_search','extra_search','web_fetch','web_search'])
-  for (const id of ['weather','video_search','domain_search','multi_search','image_search','research','cache_search','file_search','platform_search','free_search_test','scholar_fulltext','scholar_citations'])
+  assert.deepEqual(Object.keys(tool).sort(), ['advanced_search','extra_search','parallel_fetch','web_fetch','web_search'])
+  for (const id of ['weather','video_search','domain_search','multi_search','image_search','research','cache_search','file_search','local_html_search','platform_search','free_search_test','scholar_fulltext','scholar_citations'])
     assert.equal(tool[id], undefined, id)
-  assert.deepEqual(tool.extra_search.args.properties.mode.enum, ['weather','video','domain','multi','image','research','cache','file','platform','diagnose','paper','citations'])
+  assert.deepEqual(tool.extra_search.args.properties.mode.enum, ['weather','video','domain','multi','image','research','cache','file','html','platform','diagnose','paper','citations'])
   assert.match(tool.extra_search.description, /^免费搜索（Free Search）：/)
   assert.match(tool.extra_search.description, /weather: /)
   await assert.rejects(tool.extra_search.execute({ mode:'weather', args:{} }, context()), /missing required argument "city".*Retry with args matching this schema/s)
@@ -1287,10 +1287,10 @@ test('工具箱模式遵守 disabledTools，全部关闭时不注册 extra_searc
   assert.ok(!partial.tool.extra_search.args.properties.mode.enum.includes('weather'))
   assert.ok(!partial.tool.extra_search.args.properties.mode.enum.includes('video'))
   assert.ok(partial.tool.extra_search.args.properties.mode.enum.includes('research'))
-  const boxed = ['weather','video_search','domain_search','multi_search','image_search','research','cache_search','file_search','platform_search','free_search_test','scholar_fulltext','scholar_citations']
+  const boxed = ['weather','video_search','domain_search','multi_search','image_search','research','cache_search','file_search','local_html_search','platform_search','free_search_test','scholar_fulltext','scholar_citations']
   const allOff = await FreeSearchPlugin({}, { enabled:['npm'], mode:'npm', extraTools:true, toolbox:true, disabledTools:boxed })
   assert.equal(allOff.tool.extra_search, undefined)
-  assert.deepEqual(Object.keys(allOff.tool).sort(), ['advanced_search','web_fetch','web_search'])
+  assert.deepEqual(Object.keys(allOff.tool).sort(), ['advanced_search','parallel_fetch','web_fetch','web_search'])
 })
 
 test('设置页提供工具箱开关并写入插件选项', () => {
@@ -1378,7 +1378,7 @@ test('学术来源注册为独立搜索 API，默认不进入网页聚合池', a
     assert.equal(hooks.search[id].keyOptional,true,id)
     assert.match(hooks.search[id].name,/Free Search$/,id)
   }
-  assert.equal(Object.keys(hooks.search).length,55)
+  assert.equal(Object.keys(hooks.search).length,70)
 })
 
 test('OpenAlex 与 Semantic Scholar 离线结果带 DOI、作者、引用与 OA 链接', async () => {
@@ -2037,7 +2037,7 @@ test('file_search 只读搜索本地文本文件并跳过隐藏、依赖、敏�
     writeFileSync(join(dir, 'huge.txt'), `needle ${'x'.repeat(1024 * 1024 + 10)}`)
     const { tool } = await FreeSearchPlugin({}, { enabled:['npm'], mode:'npm', extraTools:true })
     const result = JSON.parse(await tool.file_search.execute({ query:'needle', path:dir }, context()))
-    assert.equal(result.root, dir)
+    assert.equal(result.root.toLowerCase(), dir.toLowerCase())
     assert.equal(result.query, 'needle')
     assert.equal(result.matches.length, 1)
     assert.equal(result.matches[0].path, 'src/app.js')
@@ -2127,7 +2127,7 @@ test('设置页提供 GitHub 前缀代理与本地文件搜索选项', () => {
   assert.match(js, /\['file_search','本地文件搜索'/)
   assert.match(js, /githubPrefix:''/)
   assert.match(js, /githubPrefix: \$\('githubPrefix'\)\.value/)
-  assert.match(js, /'yuanbaoSite','githubPrefix'\]\) next\[id\] = \$\(id\)\.value\.trim\(\)/)
+  assert.match(js, /'yuanbaoSite','githubPrefix','googleCseId'[^\]]*\]\) next\[id\] = \$\(id\)\.value\.trim\(\)/)
   assert.match(js, /next\.githubPrefix = `\$\{prefix\.origin\}/)
 })
 
@@ -2721,10 +2721,324 @@ test('百度识图：cardData 解析、结果映射、multipart 与 URL 安全�
 test('设置页默认不启用 360 可选来源，并提供 image_search 工具项', () => {
   const html = readFileSync(new URL('./page/index.html', import.meta.url), 'utf8')
   const js = readFileSync(new URL('./page/app.js', import.meta.url), 'utf8')
-  assert.match(html, /54 个独立搜索 API（33 个免密钥、21 个需密钥）/)
-  assert.match(html, /12 个长尾工具/)
+  assert.match(html, /69 个独立搜索 API（40 个免密钥、29 个需密钥）/)
+  assert.match(html, /13 个长尾工具/)
   assert.match(js, /'searxng','so360-baike','so360-image','so360-news'/)
-  assert.match(js, /const optIn = \['searxng','so360-baike','so360-image','so360-news'\]/)
+  assert.match(js, /const optIn = \['searxng','so360-baike','so360-image','so360-news','degoog','so360','baidu-html','sogou','wechat','toutiao','agy'\]/)
   assert.match(js, /enabled:ids\.filter\(x=>!optIn\.includes\(x\)\)/)
   assert.match(js, /\['image_search','图片搜索'/)
+})
+
+// ---------- upstream 1.5.x port: platform / domain verticals ----------
+test('platform_search 暴露 V2EX/Bilibili/Reddit/StackOverflow/掘金/豆瓣/Qiita/YouTube/Vimeo/X，且不新增搜索 hook', async () => {
+  const { tool, search } = await FreeSearchPlugin({}, { enabled: ['npm'], mode: 'npm', extraTools: true })
+  const platforms = tool.platform_search.args.properties.platform.enum
+  for (const id of ['v2ex', 'bilibili', 'reddit', 'stackoverflow', 'juejin', 'douban', 'qiita', 'youtube', 'vimeo', 'x'])
+    assert.ok(platforms.includes(id), id)
+  assert.equal(Object.keys(search).length, 70)
+  assert.equal(search.v2ex, undefined)
+  assert.equal(search.bilibili, undefined)
+})
+
+test('domain_search 暴露安全/金融/事实/新闻/法律垂直源，且不新增搜索 hook', async () => {
+  const { tool, search } = await FreeSearchPlugin({}, { enabled: ['npm'], mode: 'npm', extraTools: true })
+  const sources = tool.domain_search.args.properties.source.enum
+  for (const id of ['crates', 'github_releases', 'endoflife', 'registries', 'huggingface', 'nvd', 'osv', 'cisakev', 'yahoofinance', 'coingecko', 'frankfurter', 'sec_edgar', 'imf', 'cfets', 'cninfo', 'worldbank', 'wikidata', 'holidays', 'worldclock', 'openmeteo', 'rdap', 'gleif', 'googlenews', 'gdelt', 'aihot', 'federalregister', 'courtlistener', 'openlegaldata', 'uk_legislation'])
+    assert.ok(sources.includes(id), id)
+  assert.equal(Object.keys(search).length, 70)
+  assert.equal(search.nvd, undefined)
+})
+
+test('V2EX 平台搜索按关键词过滤热帖并限制数量', async () => {
+  const { tool } = await FreeSearchPlugin({}, { enabled: ['npm'], mode: 'npm', extraTools: true, maxResults: 2 })
+  let requested = ''
+  await withFetch(async url => {
+    requested = String(url)
+    return json([
+      { id: 1, title: 'Magpie plugin release', content: 'hello' },
+      { id: 2, title: 'unrelated', content: 'nothing' },
+      { id: 3, title: 'magpie tips', content: 'more' },
+    ])
+  }, async () => {
+    const r = JSON.parse(await tool.platform_search.execute({ query: 'magpie', platform: 'v2ex' }, context()))
+    assert.equal(requested, 'https://www.v2ex.com/api/topics/hot.json')
+    assert.equal(r.results.length, 2)
+    assert.equal(r.results[0].url, 'https://www.v2ex.com/t/1')
+  })
+})
+
+test('Bilibili 平台搜索解析视频结果并忽略无链接条目', async () => {
+  const { tool } = await FreeSearchPlugin({}, { enabled: ['npm'], mode: 'npm', extraTools: true })
+  await withFetch(async url => {
+    assert.match(String(url), /api\.bilibili\.com\/x\/web-interface\/search\/all\/v2\?keyword=/)
+    return json({ code: 0, data: { result: [{ data: [{ arcurl: 'https://www.bilibili.com/video/BV1', title: '<em>Magpie</em> 教程', desc: '简介' }, { bvid: 'BV2' }] }] } })
+  }, async () => {
+    const r = JSON.parse(await tool.platform_search.execute({ query: 'magpie', platform: 'bilibili' }, context()))
+    assert.equal(r.results.length, 1)
+    assert.equal(r.results[0].title, 'Magpie 教程')
+    assert.equal(r.results[0].url, 'https://www.bilibili.com/video/BV1')
+  })
+})
+
+test('Reddit / Stack Overflow / Qiita / 掘金 平台搜索解析各自结构', async () => {
+  const { tool } = await FreeSearchPlugin({}, { enabled: ['npm'], mode: 'npm', extraTools: true })
+  await withFetch(async url => {
+    const u = String(url)
+    if (u.includes('old.reddit.com')) return json({ data: { children: [{ data: { url: 'https://example.com/reddit', title: 'Reddit post', selftext: 'body' } }] } })
+    if (u.includes('api.stackexchange.com')) return json({ items: [{ link: 'https://stackoverflow.com/q/1', title: 'SO question', score: 9, answer_count: 2, is_answered: true }] })
+    if (u.includes('qiita.com')) return json([{ url: 'https://qiita.com/a/items/1', title: 'Qiita post', body: '<p>body</p>' }])
+    if (u.includes('api.juejin.cn')) return json({ err_no: 0, data: [{ result_model: { article_info: { article_id: '123', title: '掘金文章', brief_content: '摘要' } } }] })
+    throw Error(`unexpected ${u}`)
+  }, async () => {
+    const reddit = JSON.parse(await tool.platform_search.execute({ query: 'magpie', platform: 'reddit' }, context()))
+    assert.equal(reddit.results[0].url, 'https://example.com/reddit')
+    const so = JSON.parse(await tool.platform_search.execute({ query: 'magpie', platform: 'stackoverflow' }, context()))
+    assert.match(so.results[0].snippet, /✓ answered · score 9 · 2 answers/)
+    const qiita = JSON.parse(await tool.platform_search.execute({ query: 'magpie', platform: 'qiita' }, context()))
+    assert.equal(qiita.results[0].title, 'Qiita post')
+    const juejin = JSON.parse(await tool.platform_search.execute({ query: 'magpie', platform: 'juejin' }, context()))
+    assert.equal(juejin.results[0].url, 'https://juejin.cn/post/123')
+  })
+})
+
+test('豆瓣平台搜索解码 link2 跳转链接', async () => {
+  const { tool } = await FreeSearchPlugin({}, { enabled: ['npm'], mode: 'npm', extraTools: true })
+  const html = '<div class="result"><h3><a href="https://www.douban.com/link2/?url=https%3A%2F%2Fexample.com%2Fdouban">豆瓣条目</a></h3><div class="info"><p>info text</p></div></div>'
+  await withFetch(async () => new Response(html, { status: 200, headers: { 'content-type': 'text/html' } }), async () => {
+    const r = JSON.parse(await tool.platform_search.execute({ query: 'magpie', platform: 'douban' }, context()))
+    assert.equal(r.results[0].url, 'https://example.com/douban')
+    assert.equal(r.results[0].title, '豆瓣条目')
+  })
+})
+
+test('YouTube 平台搜索解析 ytInitialData 视频条目', async () => {
+  const { tool } = await FreeSearchPlugin({}, { enabled: ['npm'], mode: 'npm', extraTools: true })
+  const data = { contents: [{ videoRenderer: { videoId: 'abc123', title: { runs: [{ text: 'Magpie 视频' }] }, ownerText: { runs: [{ text: '作者' }] }, lengthText: { simpleText: '3:20' } } }] }
+  const html = `<html><script>var ytInitialData = ${JSON.stringify(data)};</script></html>`
+  await withFetch(async () => new Response(html, { status: 200, headers: { 'content-type': 'text/html' } }), async () => {
+    const r = JSON.parse(await tool.platform_search.execute({ query: 'magpie', platform: 'youtube' }, context()))
+    assert.equal(r.results[0].url, 'https://www.youtube.com/watch?v=abc123')
+    assert.equal(r.results[0].title, 'Magpie 视频')
+    assert.match(r.results[0].snippet, /作者 · 3:20/)
+  })
+})
+
+test('X 平台搜索在缺少 Grok CLI 登录态时给出清晰错误', async () => {
+  const { tool } = await FreeSearchPlugin({}, { enabled: ['npm'], mode: 'npm', extraTools: true })
+  await assert.rejects(tool.platform_search.execute({ query: 'magpie', platform: 'x' }, context()), /Grok CLI signed in|Grok CLI \("|not found/)
+})
+
+test('安全垂直源：NVD / OSV / CISA KEV 解析并遵守 blockedDomains', async () => {
+  const { tool } = await FreeSearchPlugin({}, { enabled: ['npm'], mode: 'npm', extraTools: true })
+  await withFetch(async url => {
+    const u = String(url)
+    if (u.includes('services.nvd.nist.gov')) return json({ vulnerabilities: [{ cve: { id: 'CVE-2026-0001', descriptions: [{ lang: 'en', value: 'Example flaw in widget' }], metrics: { cvssMetricV31: [{ cvssData: { baseScore: 9.8 } }] }, published: '2026-01-02T00:00:00Z' } }] })
+    if (u.includes('api.osv.dev')) return json({ vulns: [{ id: 'OSV-2026-1', aliases: ['CVE-2026-0001'], summary: 'OSV summary', modified: '2026-01-03T00:00:00Z' }] })
+    if (u.includes('cisa.gov')) return json({ vulnerabilities: [{ cveID: 'CVE-2026-0001', vendorProject: 'Acme', product: 'Widget', vulnerabilityName: 'Widget RCE', dateAdded: '2026-01-04', dueDate: '2026-01-20', knownRansomwareCampaignUse: 'Known' }] })
+    throw Error(`unexpected ${u}`)
+  }, async () => {
+    const nvd = JSON.parse(await tool.domain_search.execute({ query: 'widget', source: 'nvd' }, context()))
+    assert.equal(nvd.results[0].title, 'CVE-2026-0001: Example flaw in widget')
+    assert.match(nvd.results[0].snippet, /CVSS 9\.8/)
+    const osv = JSON.parse(await tool.domain_search.execute({ query: 'npm lodash', source: 'osv' }, context()))
+    assert.equal(osv.results[0].url, 'https://osv.dev/vulnerability/OSV-2026-1')
+    const kev = JSON.parse(await tool.domain_search.execute({ query: 'widget', source: 'cisakev' }, context()))
+    assert.match(kev.results[0].snippet, /勒索软件在用/)
+  })
+  const blocked = await FreeSearchPlugin({}, { enabled: ['npm'], mode: 'npm', extraTools: true, blockedDomains: ['nvd.nist.gov'] })
+  await withFetch(async () => json({ vulnerabilities: [{ cve: { id: 'CVE-2026-0001', descriptions: [{ lang: 'en', value: 'x' }] } }] }), async () => {
+    await assert.rejects(blocked.tool.domain_search.execute({ query: 'widget', source: 'nvd' }, context()), /No results/)
+  })
+})
+
+test('OSV 缺少生态前缀时给出可操作错误', async () => {
+  const { tool } = await FreeSearchPlugin({}, { enabled: ['npm'], mode: 'npm', extraTools: true })
+  await assert.rejects(tool.domain_search.execute({ query: 'lodash', source: 'osv' }, context()), /start with an ecosystem/)
+})
+
+test('金融垂直源：Yahoo Finance / CoinGecko / Frankfurter / SEC EDGAR', async () => {
+  const { tool } = await FreeSearchPlugin({}, { enabled: ['npm'], mode: 'npm', extraTools: true })
+  await withFetch(async url => {
+    const u = String(url)
+    if (u.includes('query1.finance.yahoo.com')) return json({ chart: { result: [{ meta: { regularMarketPrice: 110, chartPreviousClose: 100, currency: 'USD', fullExchangeName: 'NASDAQ' } }] } })
+    if (u.includes('api.coingecko.com/api/v3/search')) return json({ coins: [{ id: 'bitcoin', name: 'Bitcoin', symbol: 'btc', market_cap_rank: 1 }] })
+    if (u.includes('simple/price')) return json({ bitcoin: { usd: 50000 } })
+    if (u.includes('api.frankfurter.dev')) return json({ date: '2026-01-05', rates: { CNY: 7.2 } })
+    if (u.includes('efts.sec.gov')) return json({ hits: { hits: [{ _id: '0001:doc.htm', _source: { cik: '0000320193', display_names: ['Apple Inc'], file_type: '10-K', file_date: '2026-01-06', file_description: 'annual' } }] } })
+    throw Error(`unexpected ${u}`)
+  }, async () => {
+    const yahoo = JSON.parse(await tool.domain_search.execute({ query: 'NVDA', source: 'yahoofinance' }, context()))
+    assert.match(yahoo.results[0].title, /NVDA: 110 USD \(\+10\.00%\)/)
+    const cg = JSON.parse(await tool.domain_search.execute({ query: 'bitcoin', source: 'coingecko' }, context()))
+    assert.match(cg.results[0].snippet, /\$50000/)
+    const fx = JSON.parse(await tool.domain_search.execute({ query: 'USD CNY', source: 'frankfurter' }, context()))
+    assert.equal(fx.results[0].title, '1 USD = 7.2 CNY')
+    const sec = JSON.parse(await tool.domain_search.execute({ query: 'NVDA 10-K risk factors', source: 'sec_edgar' }, context()))
+    assert.equal(sec.results[0].url, 'https://www.sec.gov/Archives/edgar/data/320193/0001/doc.htm')
+  })
+})
+
+test('事实垂直源：Wikidata / Holidays / WorldClock / Open-Meteo / RDAP / GLEIF / World Bank', async () => {
+  const { tool } = await FreeSearchPlugin({}, { enabled: ['npm'], mode: 'npm', extraTools: true })
+  await withFetch(async url => {
+    const u = String(url)
+    if (u.includes('wikidata.org')) return json({ search: [{ id: 'Q42', label: 'Douglas Adams', description: 'English writer', concepturi: 'http://www.wikidata.org/entity/Q42' }] })
+    if (u.includes('date.nager.at')) return json([{ name: 'New Year', localName: '元旦', date: '2026-01-01', types: ['Public'] }])
+    if (u.includes('geocoding-api.open-meteo.com')) return json({ results: [{ name: '北京', country: '中国', latitude: 39.9, longitude: 116.4 }] })
+    if (u.includes('api.open-meteo.com')) return json({ current_weather: { temperature: 5, windspeed: 3, weathercode: 1 } })
+    if (u.includes('rdap.org')) return json({ events: [{ eventAction: 'registration', eventDate: '1995-08-14' }, { eventAction: 'expiration', eventDate: '2026-08-14' }], entities: [{ roles: ['registrar'], vcardArray: ['vcard', [['fn', {}, 'text', 'Example Registrar']]] }], status: ['client transfer prohibited'] })
+    if (u.includes('api.gleif.org')) return json({ data: [{ attributes: { lei: '529900T8BM49AURSDO55', entity: { legalName: { name: 'Apple Inc' }, status: 'ACTIVE' } } }] })
+    if (u.includes('api.worldbank.org')) return json([{ page: 1 }, [{ country: { value: 'China' }, indicator: { value: 'GDP' }, value: 123, date: '2024' }]])
+    throw Error(`unexpected ${u}`)
+  }, async () => {
+    const wiki = JSON.parse(await tool.domain_search.execute({ query: 'Douglas Adams', source: 'wikidata' }, context()))
+    assert.equal(wiki.results[0].title, 'Douglas Adams (Q42)')
+    const holiday = JSON.parse(await tool.domain_search.execute({ query: '中国 2026', source: 'holidays' }, context()))
+    assert.match(holiday.results[0].title, /元旦/)
+    const clock = JSON.parse(await tool.domain_search.execute({ query: '东京', source: 'worldclock' }, context()))
+    assert.match(clock.results[0].snippet, /Asia\/Tokyo/)
+    const weather = JSON.parse(await tool.domain_search.execute({ query: '北京', source: 'openmeteo' }, context()))
+    assert.match(weather.results[0].snippet, /当前 5°C/)
+    const rdap = JSON.parse(await tool.domain_search.execute({ query: 'example.com', source: 'rdap' }, context()))
+    assert.match(rdap.results[0].title, /expires 2026-08-14/)
+    const gleif = JSON.parse(await tool.domain_search.execute({ query: 'Apple', source: 'gleif' }, context()))
+    assert.match(gleif.results[0].title, /529900T8BM49AURSDO55/)
+    const wb = JSON.parse(await tool.domain_search.execute({ query: 'china gdp', source: 'worldbank' }, context()))
+    assert.match(wb.results[0].title, /China · GDP: 123 \(2024\)/)
+  })
+})
+
+test('新闻与法律垂直源：GDELT / AIHOT / Federal Register / CourtListener / openlegaldata / UK legislation / Google News', async () => {
+  const { tool } = await FreeSearchPlugin({}, { enabled: ['npm'], mode: 'npm', extraTools: true })
+  await withFetch(async url => {
+    const u = String(url)
+    if (u.includes('api.gdeltproject.org')) return json({ articles: [{ url: 'https://example.com/gdelt', title: 'GDELT story', domain: 'example.com', sourcecountry: 'US', seendate: '20260107T120000Z' }] })
+    if (u.includes('aihot.news')) return json({ items: [{ title: 'AIHOT item', summary: 'AI summary', publishedAt: '2026-01-08T00:00:00Z', links: { original: 'https://example.com/aihot' } }] })
+    if (u.includes('federalregister.gov')) return json({ results: [{ html_url: 'https://example.com/fr', title: 'FR rule', type: 'Rule', publication_date: '2026-01-09' }] })
+    if (u.includes('courtlistener.com')) return json({ results: [{ absolute_url: '/opinion/1/', caseName: 'Example v. Test', court: 'ca9', docketNumber: '24-1', dateFiled: '2026-01-10' }] })
+    if (u.includes('openlegaldata.io')) return json({ results: [{ slug: 'case-1', court: 'BGH', decision_type: 'Urteil', date: '2026-01-11', snippets: [{ text: '<b>Tenor</b>' }] }] })
+    if (u.includes('legislation.gov.uk')) return new Response('<feed><entry><title>Example Act 2026</title><link href="https://www.legislation.gov.uk/ukpga/2026/1"/><updated>2026-01-12</updated></entry></feed>', { status: 200, headers: { 'content-type': 'application/atom+xml' } })
+    if (u.includes('news.google.com')) return new Response('<rss><channel><item><title>Google News item</title><link>https://example.com/gn</link><description>desc</description><pubDate>Mon, 12 Jan 2026 00:00:00 GMT</pubDate></item></channel></rss>', { status: 200, headers: { 'content-type': 'application/rss+xml' } })
+    throw Error(`unexpected ${u}`)
+  }, async () => {
+    const gdelt = JSON.parse(await tool.domain_search.execute({ query: 'magpie', source: 'gdelt' }, context()))
+    assert.equal(gdelt.results[0].date, '2026-01-07')
+    const aihot = JSON.parse(await tool.domain_search.execute({ query: 'magpie', source: 'aihot' }, context()))
+    assert.match(aihot.results[0].snippet, /\[provider-summary\]/)
+    const fr = JSON.parse(await tool.domain_search.execute({ query: 'magpie', source: 'federalregister' }, context()))
+    assert.equal(fr.results[0].url, 'https://example.com/fr')
+    const cl = JSON.parse(await tool.domain_search.execute({ query: 'magpie', source: 'courtlistener' }, context()))
+    assert.equal(cl.results[0].url, 'https://www.courtlistener.com/opinion/1/')
+    const old = JSON.parse(await tool.domain_search.execute({ query: 'magpie', source: 'openlegaldata' }, context()))
+    assert.match(old.results[0].snippet, /Tenor/)
+    const uk = JSON.parse(await tool.domain_search.execute({ query: 'magpie', source: 'uk_legislation' }, context()))
+    assert.equal(uk.results[0].title, 'Example Act 2026')
+    const gn = JSON.parse(await tool.domain_search.execute({ query: 'magpie', source: 'googlenews' }, context()))
+    assert.equal(gn.results[0].title, 'Google News item')
+  })
+})
+
+test('包与版本垂直源：crates / endoflife / registries / huggingface / github_releases', async () => {
+  const { tool } = await FreeSearchPlugin({}, { enabled: ['npm'], mode: 'npm', extraTools: true })
+  await withFetch(async url => {
+    const u = String(url)
+    if (u.includes('crates.io')) return json({ crate: { name: 'serde', max_stable_version: '1.0.0', description: 'serialize', downloads: 100, updated_at: '2026-01-01T00:00:00Z' } })
+    if (u.includes('endoflife.date')) return json([{ cycle: '22', release_date: '2024-04-01', eol: '2027-04-01' }])
+    if (u.includes('search.maven.org')) return json({ response: { docs: [{ g: 'org.apache.commons', a: 'commons-lang3', latestVersion: '3.14.0', versionCount: 10, timestamp: 1700000000000 }] } })
+    if (u.includes('huggingface.co')) return json([{ modelId: 'org/model', pipeline_tag: 'text-generation', downloads: 10, likes: 2, lastModified: '2026-01-02T00:00:00Z' }])
+    if (u.includes('api.github.com')) return json({ html_url: 'https://github.com/a/b/releases/tag/v1', tag_name: 'v1', body: 'notes', published_at: '2026-01-03T00:00:00Z' })
+    throw Error(`unexpected ${u}`)
+  }, async () => {
+    const crates = JSON.parse(await tool.domain_search.execute({ query: 'serde', source: 'crates' }, context()))
+    assert.match(crates.results[0].title, /serde 1\.0\.0 on crates\.io/)
+    const eol = JSON.parse(await tool.domain_search.execute({ query: 'nodejs', source: 'endoflife' }, context()))
+    assert.match(eol.results[0].title, /nodejs 22/)
+    const maven = JSON.parse(await tool.domain_search.execute({ query: 'maven commons-lang3', source: 'registries' }, context()))
+    assert.match(maven.results[0].title, /commons-lang3 3\.14\.0 on Maven Central/)
+    const hf = JSON.parse(await tool.domain_search.execute({ query: 'model', source: 'huggingface' }, context()))
+    assert.equal(hf.results[0].url, 'https://huggingface.co/org/model')
+    const gh = JSON.parse(await tool.domain_search.execute({ query: 'a/b', source: 'github_releases' }, context()))
+    assert.equal(gh.results[0].url, 'https://github.com/a/b/releases/tag/v1')
+  })
+})
+
+test('垂直源遵守缓存与 blockedDomains，非法参数给出清晰错误', async () => {
+  const { tool } = await FreeSearchPlugin({}, { enabled: ['npm'], mode: 'npm', extraTools: true, cacheMinutes: 5 })
+  let calls = 0
+  await withFetch(async () => { calls += 1; return json({ search: [{ id: 'Q1', label: 'x', description: 'y', concepturi: 'https://www.wikidata.org/entity/Q1' }] }) }, async () => {
+    const a = JSON.parse(await tool.domain_search.execute({ query: 'cache probe', source: 'wikidata' }, context()))
+    const b = JSON.parse(await tool.domain_search.execute({ query: 'cache probe', source: 'wikidata' }, context()))
+    assert.equal(a.results.length, 1)
+    assert.equal(b.cached, true)
+    assert.equal(calls, 1)
+  })
+  await assert.rejects(tool.domain_search.execute({ query: 'x', source: 'frankfurter' }, context()), /give two ISO codes/)
+  await assert.rejects(tool.domain_search.execute({ query: 'x', source: 'holidays' }, context()), /country\?/)
+  await assert.rejects(tool.domain_search.execute({ query: 'x', source: 'worldclock' }, context()), /city\?/)
+  await assert.rejects(tool.domain_search.execute({ query: 'x', source: 'rdap' }, context()), /give a domain/)
+  await assert.rejects(tool.domain_search.execute({ query: 'x', source: 'registries' }, context()), /name an ecosystem/)
+  await assert.rejects(tool.domain_search.execute({ query: 'x', source: 'worldbank' }, context()), /country\?|indicator\?/)
+  await assert.rejects(tool.domain_search.execute({ query: 'a', source: 'aihot' }, context()), /keyword too short/)
+})
+
+test('不确定性标注：单源、同站、无日期、部分失败与聚合站', () => {
+  const { assessUncertainty } = internals
+  assert.deepEqual(assessUncertainty({ sources: [], lang: 'zh' }), { level: 'low', notes: ['没有返回结果'] })
+  assert.deepEqual(assessUncertainty({ sources: [{ url: 'https://a.example/1' }], lang: 'en' }), { level: 'low', notes: ['only one source'] })
+  const sameSite = assessUncertainty({ sources: [{ url: 'https://a.example/1' }, { url: 'https://a.example/2' }], lang: 'en' })
+  assert.equal(sameSite.level, 'medium')
+  assert.deepEqual(sameSite.notes, ['all results come from a single site'])
+  const noDates = assessUncertainty({ sources: [{ url: 'https://a.example/1' }, { url: 'https://b.example/2' }, { url: 'https://c.example/3' }], timeRange: true, lang: 'zh' })
+  assert.equal(noDates.level, 'medium')
+  assert.deepEqual(noDates.notes, ['带时间过滤但结果没有发布时间'])
+  const partial = assessUncertainty({ sources: [{ url: 'https://a.example/1' }, { url: 'https://b.example/2' }, { url: 'https://c.example/3' }], note: 'github: HTTP 503 failed', lang: 'en' })
+  assert.equal(partial.level, 'low')
+  assert.ok(partial.notes.includes('some engines failed; the result may be incomplete'))
+  const aggregator = assessUncertainty({ sources: [{ url: 'https://zhihu.com/q/1' }, { url: 'https://example.com/2' }, { url: 'https://other.example/3' }], lang: 'zh' })
+  assert.ok(aggregator.notes.includes('包含聚合站内容，建议二次核对'))
+})
+
+test('搜索 meta 携带 uncertainty 标注', async () => {
+  const { tool } = await FreeSearchPlugin({}, { enabled: ['npm'], mode: 'npm', extraTools: true })
+  await withFetch(async () => json(npmData), async () => {
+    const r = JSON.parse(await tool.web_search.execute({ query: 'react' }, context()))
+    assert.equal(r.meta.uncertainty.level, 'low')
+    assert.ok(Array.isArray(r.meta.uncertainty.notes))
+    assert.equal(r.meta.uncertainty.notes[0], 'only one source')
+  })
+})
+
+test('RDAP 跟随注册局 302 跳转，并逐跳拒绝私网目标', async () => {
+  const { tool } = await FreeSearchPlugin({}, { enabled: ['npm'], mode: 'npm', extraTools: true })
+  const seen = []
+  await withFetch(async url => {
+    seen.push(String(url))
+    if (String(url).startsWith('https://rdap.org/')) {
+      return new Response('', { status: 302, headers: { location: 'https://rdap.verisign.com/net/v1/domain/example.net' } })
+    }
+    return json({ events: [{ eventAction: 'registration', eventDate: '1995-08-14' }, { eventAction: 'expiration', eventDate: '2027-08-13' }], entities: [], status: ['active'] })
+  }, async () => {
+    const r = JSON.parse(await tool.domain_search.execute({ query: 'example.net', source: 'rdap' }, context()))
+    assert.match(r.results[0].title, /registered 1995-08-14, expires 2027-08-13/)
+  })
+  assert.deepEqual(seen, ['https://rdap.org/domain/example.net', 'https://rdap.verisign.com/net/v1/domain/example.net'])
+  seen.length = 0
+  await withFetch(async url => {
+    seen.push(String(url))
+    return new Response('', { status: 302, headers: { location: 'http://127.0.0.1/domain/example.com' } })
+  }, async () => {
+    await assert.rejects(tool.domain_search.execute({ query: 'example.org', source: 'rdap' }, context()), /Private or local/)
+  })
+  assert.equal(seen.length, 1)
+})
+
+test('上游已失效接口给出可操作提示：CourtListener 401 与 GDELT 429', async () => {
+  const { tool } = await FreeSearchPlugin({}, { enabled: ['npm'], mode: 'npm', extraTools: true })
+  await withFetch(async url => {
+    if (String(url).includes('courtlistener.com')) return new Response('unauthorized', { status: 401 })
+    return new Response('rate limited', { status: 429 })
+  }, async () => {
+    await assert.rejects(tool.domain_search.execute({ query: 'privacy', source: 'courtlistener' }, context()), /requires a free API token/)
+    await assert.rejects(tool.domain_search.execute({ query: 'climate', source: 'gdelt' }, context()), /rate-limiting this IP/)
+  })
 })

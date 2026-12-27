@@ -14,7 +14,7 @@
         <div class="eyebrow">MAGPIE PLUGIN · FREE SEARCH</div>
         <h1>免费搜索 · 设置</h1>
       </div>
-      <p class="lede">54 个独立搜索 API（33 个免密钥、21 个需密钥）与 1 个聚合来源。密钥请在 Magpie 搜索 API 中填写，不要填在本页。</p>
+      <p class="lede">69 个独立搜索 API（40 个免密钥、29 个需密钥）与 1 个聚合来源。密钥请在 Magpie 搜索 API 中填写，不要填在本页。</p>
     </header>
     <ul class="summary" aria-label="来源概览">
       <li><strong id="badge-total">0</strong> 独立来源</li>
@@ -234,6 +234,77 @@
             <small class="hint">必须能从 Magpie 宿主访问，并返回 JSON 搜索格式。</small>
           </div>
           <div class="row">
+            <label class="label" for="degoogInstances">Degoog 实例</label>
+            <div class="control"><input id="degoogInstances" placeholder="https://degoog.example, https://degoog2.example"></div>
+            <small class="hint">自建 Degoog 实例地址，多个用逗号分隔；按顺序轮询，失败时切换下一个。启用 Degoog 来源前必须至少填写一个。</small>
+          </div>
+          <div class="row">
+            <label class="label" for="googleCseId">Google CSE ID</label>
+            <div class="control"><input id="googleCseId" placeholder="Programmable Search Engine ID"></div>
+            <small class="hint">Google Custom Search 的 cx 参数；密钥在 Magpie 搜索 API 中填写。</small>
+          </div>
+          <div class="row">
+            <label class="label" for="yandexFolderId">Yandex Folder ID</label>
+            <div class="control"><input id="yandexFolderId" placeholder="Yandex Search API folderId"></div>
+            <small class="hint">Yandex Search API v2 的 folderId；密钥在 Magpie 搜索 API 中填写。</small>
+          </div>
+          <div class="row">
+            <label class="label" for="yandexSearchType">Yandex 搜索类型</label>
+            <div class="control">
+              <select id="yandexSearchType">
+                <option value="auto">auto</option>
+                <option value="ru">ru</option>
+                <option value="tr">tr</option>
+                <option value="com">com</option>
+                <option value="kk">kk</option>
+                <option value="be">be</option>
+                <option value="uz">uz</option>
+              </select>
+            </div>
+            <small class="hint">对应 Yandex 的 searchType；auto 由查询语言自动判断。</small>
+          </div>
+          <div class="row">
+            <label class="label" for="openaiModel">OpenAI 模型</label>
+            <div class="control"><input id="openaiModel" placeholder="留空使用默认模型"></div>
+            <small class="hint">仅对 OpenAI Responses 网页搜索生效；留空使用内置默认模型。</small>
+          </div>
+          <div class="row">
+            <label class="label" for="openaiBaseUrl">OpenAI 端点</label>
+            <div class="control"><input id="openaiBaseUrl" placeholder="留空使用官方端点"></div>
+            <small class="hint">兼容网关地址；自动补全 /responses，拒绝带凭据的地址。</small>
+          </div>
+          <div class="row">
+            <label class="label" for="geminiModel">Gemini 模型</label>
+            <div class="control"><input id="geminiModel" placeholder="留空使用默认模型"></div>
+            <small class="hint">仅对 Gemini Interactions 搜索生效；留空使用内置默认模型。</small>
+          </div>
+          <div class="row">
+            <label class="label" for="geminiBaseUrl">Gemini 端点</label>
+            <div class="control"><input id="geminiBaseUrl" placeholder="留空使用官方端点"></div>
+            <small class="hint">兼容网关地址；自动补全 /interactions，拒绝带凭据的地址。</small>
+          </div>
+          <div class="row">
+            <label class="label" for="claudeModel">Claude 模型</label>
+            <div class="control"><input id="claudeModel" placeholder="留空使用默认模型"></div>
+            <small class="hint">仅对 Claude Messages 网页搜索生效；留空使用内置默认模型。</small>
+          </div>
+          <div class="row">
+            <label class="label" for="claudeBaseUrl">Claude 端点</label>
+            <div class="control"><input id="claudeBaseUrl" placeholder="留空使用官方端点"></div>
+            <small class="hint">兼容网关地址；自动补全 /messages，拒绝带凭据的地址。</small>
+          </div>
+          <div class="row">
+            <label class="label" for="parallelFetch">Parallel 抓取</label>
+            <div class="control">
+              <select id="parallelFetch">
+                <option value="off">off · 关闭</option>
+                <option value="keyless">keyless · 免密钥</option>
+                <option value="keyed">keyed · 使用 PARALLEL_API_KEY</option>
+              </select>
+            </div>
+            <small class="hint">默认关闭。开启后，公开网页抓取失败时回退到 Parallel；只发送无查询参数、无凭据的公网 URL，直连 401/407 不回退。keyed 模式从插件进程环境变量 <code>PARALLEL_API_KEY</code> 读取密钥，不保存在本页。</small>
+          </div>
+          <div class="row">
             <label class="label" for="tavilyBaseUrl">Tavily 端点</label>
             <div class="control"><input id="tavilyBaseUrl" placeholder="留空使用官方端点"></div>
             <small class="hint">仅对 Tavily 生效；自动补全 /search，密钥仍走请求头。</small>
@@ -308,7 +379,7 @@
       <section class="panel keyed-panel" aria-labelledby="keyed-title">
         <h2 id="keyed-title">需密钥独立 API <span class="meta">默认关闭</span></h2>
         <details>
-          <summary>查看 21 个需密钥来源</summary>
+          <summary>查看 29 个需密钥来源</summary>
           <p class="hint">在 Magpie 搜索 API 中单独添加，并在密钥字段填入自己的密钥。可能按次计费或只有有限免费额度；未配置密钥时不会发起请求。</p>
           <div class="filterbar">
             <input id="keyedFilter" type="search" placeholder="按名称或 ID 筛选来源" aria-label="按名称或 ID 筛选需密钥来源" autocomplete="off" spellcheck="false">
@@ -333,7 +404,7 @@
           <input id="toolbox" type="checkbox">
           <span class="label">
             <strong>工具箱模式（extra_search）</strong>
-            <small class="hint">把 12 个长尾工具收进一个 extra_search 工具，减少工具数量；web_search、advanced_search、web_fetch 保持独立。</small>
+            <small class="hint">把 13 个长尾工具收进一个 extra_search 工具，减少工具数量；web_search、advanced_search、web_fetch、parallel_fetch 保持独立。</small>
           </span>
         </label>
         <details>
