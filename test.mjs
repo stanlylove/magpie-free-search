@@ -17,11 +17,11 @@ test('Magpie 只声明 settings 面板，不注册独立插件页面', () => {
   const p = JSON.parse(readFileSync(new URL('./package.json', import.meta.url)))
   assert.equal(p.magpie.name, '免费搜索')
   assert.ok(Buffer.byteLength(p.magpie.name, 'utf8') <= 80)
-  assert.match(p.magpie.summary.zh, /51/)
+  assert.match(p.magpie.summary.zh, /54/)
   assert.match(p.magpie.summary.zh, /21/)
   assert.ok(Buffer.byteLength(p.magpie.summary.zh, 'utf8') <= 300)
   assert.ok(p.magpie.summary.en)
-  assert.equal(p.version, '0.15.2')
+  assert.equal(p.version, '0.15.3')
   assert.equal(p.magpie.panels[0].slot, 'settings')
   assert.equal(p.magpie.panels[0].file, 'page/index.html')
   assert.equal(p.magpie.page, undefined)
@@ -76,8 +76,8 @@ test('Tavily HTTP 432 归类为额度耗尽，而不是未知失败', () => {
 
 test('工具注册、定向搜索与缓存命中', async () => {
   const { tool } = await FreeSearchPlugin({}, { enabled: ['npm'], mode: 'npm', extraTools:true })
-  assert.equal(Object.keys(tool).length, 14)
-  for (const id of ['web_search','advanced_search','multi_search','platform_search','domain_search','web_fetch','research','free_search_test','cache_search','file_search','video_search','weather','scholar_fulltext','scholar_citations'])
+  assert.equal(Object.keys(tool).length, 15)
+  for (const id of ['web_search','advanced_search','multi_search','image_search','platform_search','domain_search','web_fetch','research','free_search_test','cache_search','file_search','video_search','weather','scholar_fulltext','scholar_citations'])
     assert.match(tool[id].description, /^免费搜索（Free Search）：/, id)
   assert.match(tool.web_fetch.description, /私网/)
   assert.deepEqual(tool.web_search.args.required,['query'])
@@ -95,7 +95,7 @@ test('工具注册、定向搜索与缓存命中', async () => {
 test('Magpie 原生 search hook 免密钥注册、尊重结果数量', async () => {
   const hooks = await FreeSearchPlugin({}, {enabled:['npm'],mode:'npm'})
   assert.equal(hooks.tool,undefined)
-  assert.equal(Object.keys(hooks.search).length,52)
+  assert.equal(Object.keys(hooks.search).length,55)
   assert.equal(hooks.search.free.keyOptional,true)
   let calls = 0
   await withFetch(async()=>{ calls++; return json(npmData) },async()=>{
@@ -408,7 +408,7 @@ test('21 个密钥来源均默认关闭，注册为独立搜索 API 且要求密
     assert.match(hooks.search[id].keysURL,/^https:\/\//,id)
   }
   assert.equal(hooks.search.free.keyOptional,true)
-  const aggregateIds=['bing','ddg','ddg-lite','searxng','wikipedia','github','hackernews','npm','pypi','hex','openlibrary','crossref','arxiv','anysearch','tavily','firecrawl','you','exa','parallel','keenable']
+  const aggregateIds=['bing','ddg','ddg-lite','searxng','so360-baike','so360-image','so360-news','wikipedia','github','hackernews','npm','pypi','hex','openlibrary','crossref','arxiv','anysearch','tavily','firecrawl','you','exa','parallel','keenable']
   assert.equal(Object.keys(hooks.search).length,aggregateIds.length+10+keyed.length+1)
   await withFetch(async()=>{throw Error('network must not be called')},async()=>{
     for(const id of keyed)await assert.rejects(hooks.search[id].execute({query:'missing key',count:1,key:''},context()),/requires an API key/)
@@ -1260,15 +1260,15 @@ test('扩展工具可单独关闭，未勾选的工具不会注册', async () =>
   assert.equal(tool.weather,undefined)
   assert.equal(tool.video_search,undefined)
   assert.ok(tool.web_search)
-  assert.equal(Object.keys(tool).length,12)
+  assert.equal(Object.keys(tool).length,13)
 })
 
-test('工具箱模式用 extra_search 收敛 11 个长尾工具并校验参数', async () => {
+test('工具箱模式用 extra_search 收敛 12 个长尾工具并校验参数', async () => {
   const { tool } = await FreeSearchPlugin({}, { enabled:['npm'], mode:'npm', extraTools:true, toolbox:true })
   assert.deepEqual(Object.keys(tool).sort(), ['advanced_search','extra_search','web_fetch','web_search'])
-  for (const id of ['weather','video_search','domain_search','multi_search','research','cache_search','file_search','platform_search','free_search_test','scholar_fulltext','scholar_citations'])
+  for (const id of ['weather','video_search','domain_search','multi_search','image_search','research','cache_search','file_search','platform_search','free_search_test','scholar_fulltext','scholar_citations'])
     assert.equal(tool[id], undefined, id)
-  assert.deepEqual(tool.extra_search.args.properties.mode.enum, ['weather','video','domain','multi','research','cache','file','platform','diagnose','paper','citations'])
+  assert.deepEqual(tool.extra_search.args.properties.mode.enum, ['weather','video','domain','multi','image','research','cache','file','platform','diagnose','paper','citations'])
   assert.match(tool.extra_search.description, /^免费搜索（Free Search）：/)
   assert.match(tool.extra_search.description, /weather: /)
   await assert.rejects(tool.extra_search.execute({ mode:'weather', args:{} }, context()), /missing required argument "city".*Retry with args matching this schema/s)
@@ -1287,7 +1287,7 @@ test('工具箱模式遵守 disabledTools，全部关闭时不注册 extra_searc
   assert.ok(!partial.tool.extra_search.args.properties.mode.enum.includes('weather'))
   assert.ok(!partial.tool.extra_search.args.properties.mode.enum.includes('video'))
   assert.ok(partial.tool.extra_search.args.properties.mode.enum.includes('research'))
-  const boxed = ['weather','video_search','domain_search','multi_search','research','cache_search','file_search','platform_search','free_search_test','scholar_fulltext','scholar_citations']
+  const boxed = ['weather','video_search','domain_search','multi_search','image_search','research','cache_search','file_search','platform_search','free_search_test','scholar_fulltext','scholar_citations']
   const allOff = await FreeSearchPlugin({}, { enabled:['npm'], mode:'npm', extraTools:true, toolbox:true, disabledTools:boxed })
   assert.equal(allOff.tool.extra_search, undefined)
   assert.deepEqual(Object.keys(allOff.tool).sort(), ['advanced_search','web_fetch','web_search'])
@@ -1378,7 +1378,7 @@ test('学术来源注册为独立搜索 API，默认不进入网页聚合池', a
     assert.equal(hooks.search[id].keyOptional,true,id)
     assert.match(hooks.search[id].name,/Free Search$/,id)
   }
-  assert.equal(Object.keys(hooks.search).length,52)
+  assert.equal(Object.keys(hooks.search).length,55)
 })
 
 test('OpenAlex 与 Semantic Scholar 离线结果带 DOI、作者、引用与 OA 链接', async () => {
@@ -2295,4 +2295,436 @@ test('runWithSignalAbort 收到非 AbortSignal 参数时不抛错并直接执行
   assert.equal(await runWithSignalAbort(() => 42, { extraTools: false }), 42)
   assert.equal(await runWithSignalAbort(() => 7, null), 7)
   assert.equal(await runWithSignalAbort({ not: 'a function' }, { extraTools: false }), undefined)
+})
+
+const testPng = (w, h) => {
+  const b = Buffer.alloc(33)
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(b, 0)
+  b.writeUInt32BE(13, 8)
+  b.write('IHDR', 12, 'ascii')
+  b.writeUInt32BE(w, 16)
+  b.writeUInt32BE(h, 20)
+  return b
+}
+const publicDns = async () => [{ address: '93.184.216.34', family: 4 }]
+const withDns = async (resolver, action) => {
+  const { setDnsResolver, clearDnsCache } = internals
+  const previous = setDnsResolver(resolver)
+  try { return await action() } finally { setDnsResolver(previous); clearDnsCache() }
+}
+const baiduCards = [
+  { cardName: 'cardHeader', tplData: { imageUrl: 'https://shitu-query.example/q.png' } },
+  { cardName: 'same', tplData: { list: [
+    { url: 'https://source.example/page-1', image_src: 'https://source.example/img-1.png', title: ['Example ', 'Title 1'] },
+    { url: 'https://source.example/page-2', image_src: 'http://source.example/img-2.png', title: ['Title 2'] },
+    { url: 'ftp://bad.example/x', title: ['bad'] },
+  ] } },
+  { cardName: 'simipic', tplData: { firstUrl: 'https:\\/\\/graph.baidu.com\\/ajax\\/pcsimi?sign=abc&tk=1' } },
+]
+const baiduPageHtml = `<html><script>window.cardData =${JSON.stringify(baiduCards)};\n        window.M = window.M || {};\n    </script></html>`
+const baiduPcsimi = {
+  status: 0,
+  data: { list: [
+    { thumbUrl: 'https://thumb.example/1.jpg', fromUrl: 'https://similar.example/a', width: 640, height: 480 },
+    { thumbUrl: 'https://thumb.example/dup.jpg', fromUrl: 'https://source.example/page-1', width: 10, height: 10 },
+    { thumbUrl: 'https://thumb.example/2.jpg', fromUrl: 'https://similar.example/b', width: 0, height: 0 },
+  ] },
+}
+const tracemoePayload = {
+  quota: 100, quotaUsed: 1, error: '',
+  result: [
+    { anilist: { id: 146210, siteUrl: 'https://anilist.co/anime/146210', title: { chinese: '金装的维尔梅', romaji: 'Kinsou no Vermeil', english: 'Vermeil in Gold' } }, filename: 'ep06.mp4', episode: 6, from: 425.259, to: 428.887, similarity: 0.5079, image: 'https://api.trace.moe/image/aaa', video: 'https://api.trace.moe/video/aaa' },
+    { anilist: { id: 146210, siteUrl: 'https://anilist.co/anime/146210', title: { chinese: '金装的维尔梅' } }, episode: 6, from: 100, to: 103, similarity: 0.45, image: 'https://api.trace.moe/image/bbb' },
+    { anilist: { id: 99, title: { native: '別のアニメ', english: 'Another Anime' } }, episode: 2, from: 61, to: 64, similarity: 0.31, image: 'https://api.trace.moe/image/ccc' },
+  ],
+}
+const imageRoutes = (deepseekReply) => {
+  const calls = []
+  const fetchMock = async (url, init = {}) => {
+    const u = String(url)
+    calls.push({ url: u, init })
+    if (u.startsWith('https://api.deepseek.com/')) return new Response(JSON.stringify(deepseekReply.body), { status: deepseekReply.status ?? 200, headers: { 'content-type': 'application/json' } })
+    if (u.startsWith('https://graph.baidu.com/upload')) return new Response(JSON.stringify({ status: 0, msg: 'Success', data: { url: 'https://graph.baidu.com/s?card_key=&session_id=1&sign=abc' } }), { headers: { 'content-type': 'application/json' } })
+    if (u.startsWith('https://graph.baidu.com/s?')) return new Response(baiduPageHtml, { headers: { 'content-type': 'text/html' } })
+    if (u.startsWith('https://graph.baidu.com/ajax/pcsimi')) return new Response(JSON.stringify(baiduPcsimi), { headers: { 'content-type': 'application/json' } })
+    if (u.startsWith('https://api.trace.moe/search')) return new Response(JSON.stringify(tracemoePayload), { headers: { 'content-type': 'application/json' } })
+    throw Error(`unexpected fetch: ${u}`)
+  }
+  return { calls, fetchMock }
+}
+const deepseekOk = (results = [{ title: 'DS', url: 'https://ds.example/p', snippet: 's', image: { url: 'https://ds.example/i.png' } }]) => ({ body: { type: 'image_to_image', results } })
+const deepseekFail = (status, message) => ({ status, body: { error: { message } } })
+
+test('360 百科 / 图片 / 新闻为可选来源，默认不进入聚合池且解析正确', async () => {
+  const defaults = internals.cfg({})
+  for (const id of ['so360-baike', 'so360-image', 'so360-news']) {
+    assert.ok(!defaults.enabled.includes(id), `${id} must stay off by default`)
+    assert.ok(internals.cfg({ enabled: [id] }).enabled.includes(id))
+  }
+  const hooks = await FreeSearchPlugin({}, { enabled: [] })
+  for (const id of ['so360-baike', 'so360-image', 'so360-news']) {
+    assert.equal(hooks.search[id].keyOptional, true, id)
+    assert.match(hooks.search[id].name, /Free Search$/, id)
+  }
+  const baikeHtml = '<a href="https://baike.so.com/doc/search?word={query}&src={src}">搜索模板</a>'
+    + '<li class="res-list"><h3 class="res-title"><a href="https://baike.so.com/doc/123-456.html">示例词条_360百科</a></h3>'
+    + '<p class="res-desc">正文<b>摘要</b><br><cite>https://baike.so.com/doc/123-456.html 2026-01-01</cite></p></li>'
+  let seen = ''
+  await withFetch(async url => {
+    seen = String(url)
+    return new Response(baikeHtml, { headers: { 'content-type': 'text/html' } })
+  }, async () => {
+    const rows = await hooks.search['so360-baike'].execute({ query: '猫', count: 5, key: '' }, context())
+    assert.match(seen, /^https:\/\/baike\.so\.com\/search\/\?q=/)
+    assert.deepEqual(rows.map(x => x.url), ['https://baike.so.com/doc/123-456.html'])
+    assert.equal(rows[0].title, '示例词条')
+    assert.ok(!/cite|2026-01-01/.test(rows[0].text))
+  })
+  const imageJson = JSON.stringify({ list: [
+    { title: '图一 &quot;引号&quot;', img: 'https://img.example.com/a.jpg', link: 'https://site.example/post/1', width: '800', height: '600', imgsize: '12KB', imgtype: 'jpg', site: 'site.example' },
+    { title: '图二（同一来源页）', img: 'https://img.example.com/b.jpg', link: 'https://site.example/post/1', width: '400', height: '300', imgtype: 'png', site: 'site.example' },
+    { title: '只有来源页', link: 'https://site.example/other', site: 'site.example' },
+  ] })
+  await withFetch(async url => {
+    seen = String(url)
+    return new Response(imageJson, { headers: { 'content-type': 'application/json' } })
+  }, async () => {
+    const rows = await hooks.search['so360-image'].execute({ query: '猫', count: 5, key: '' }, context())
+    assert.match(seen, /^https:\/\/image\.so\.com\/j\?/)
+    assert.match(seen, /[?&]sn=0\b/)
+    assert.ok(!/[?&]pn=/.test(seen))
+    assert.equal(rows.length, 3)
+    assert.equal(rows[0].url, 'https://img.example.com/a.jpg')
+    assert.equal(rows[0].title, '图一 "引号"')
+    assert.match(rows[0].text, /800×600/)
+    assert.match(rows[0].text, /来源 site\.example/)
+  })
+  const newsHtml = '<li class="full-txt res-list pure-txt" data-from="news" data-url="https://example.com/news/1"><h3 class="g-title"><div class="g-title-inner"><div class="g-txt-inner g-ellipsis">标题 <em>DeepSeek</em> 新闻</div></div></h3><p class="summary g-ellipsis3">摘要正文</p></li>'
+    + '<li class="res-list full-txtwemedia"><h3><a href="https://www.so.com/link?m=internal" title="内部跳转壳不用"></a><a href="https://other.example.com/a">备用直链</a></h3><div class="g-txt-inner">第二条新闻标题</div></li>'
+  await withFetch(async () => new Response(newsHtml, { headers: { 'content-type': 'text/html' } }), async () => {
+    const rows = await hooks.search['so360-news'].execute({ query: '科技', count: 5, key: '' }, context())
+    assert.equal(rows.length, 2)
+    assert.equal(rows[0].url, 'https://example.com/news/1')
+    assert.equal(rows[0].title, '标题 DeepSeek 新闻')
+    assert.equal(rows[1].url, 'https://other.example.com/a')
+  })
+  await withFetch(async () => new Response('not json', { status: 200 }), async () => {
+    await assert.rejects(hooks.search['so360-image'].execute({ query: '坏响应', count: 5, key: '' }, context()), /invalid JSON/)
+  })
+  await withFetch(async () => new Response('blocked', { status: 403 }), async () => {
+    await assert.rejects(hooks.search['so360-baike'].execute({ query: '被拦截', count: 5, key: '' }, context()), /rate-limited \(HTTP 403\)/)
+  })
+})
+
+test('DNS 缓存与 singleflight 只缓存地址并仍逐次校验私网', async () => {
+  const { lookupHostCached, setDnsResolver, clearDnsCache, assertPublicHost } = internals
+  let calls = 0
+  const resolver = async () => { calls += 1; return [{ address: '93.184.216.34', family: 4 }] }
+  clearDnsCache()
+  try {
+    const [a, b] = await Promise.all([
+      lookupHostCached('cache-singleflight.example', 30000, resolver),
+      lookupHostCached('cache-singleflight.example', 30000, resolver),
+    ])
+    assert.equal(calls, 1)
+    assert.equal(a[0].address, '93.184.216.34')
+    assert.equal(b, a)
+    await lookupHostCached('cache-singleflight.example', 30000, resolver)
+    assert.equal(calls, 1)
+    await lookupHostCached('cache-ttl.example', 20, resolver)
+    await lookupHostCached('cache-ttl.example', 20, resolver)
+    assert.equal(calls, 2)
+    await new Promise(resolve => setTimeout(resolve, 35))
+    await lookupHostCached('cache-ttl.example', 20, resolver)
+    assert.equal(calls, 3)
+    const previous = setDnsResolver(async () => [{ address: '10.0.0.8', family: 4 }])
+    await assert.rejects(assertPublicHost(new URL('https://private-cache.example/')), /private or reserved/)
+    setDnsResolver(previous)
+  } finally {
+    clearDnsCache()
+    setDnsResolver(null)
+  }
+})
+
+test('image_search 图片头识别、输入与 region 校验', () => {
+  const { sniffImage, resolveImageInput, normalizeImageEngine, normalizeImageRegion, buildImageSearchBody } = internals
+  const png = testPng(32, 24)
+  assert.deepEqual(sniffImage(png), { mime: 'image/png', width: 32, height: 24 })
+  const gif = Buffer.alloc(16)
+  gif.write('GIF89a', 0, 'ascii'); gif.writeUInt16LE(20, 6); gif.writeUInt16LE(30, 8)
+  assert.deepEqual(sniffImage(gif), { mime: 'image/gif', width: 20, height: 30 })
+  const webp = Buffer.alloc(30)
+  webp.write('RIFF', 0, 'ascii'); webp.write('WEBP', 8, 'ascii'); webp.write('VP8X', 12, 'ascii'); webp[24] = 1; webp[27] = 1
+  assert.deepEqual(sniffImage(webp), { mime: 'image/webp', width: 2, height: 2 })
+  assert.equal(sniffImage(Buffer.from('not an image at all')), null)
+  const resolved = resolveImageInput(`data:image/png;base64,${png.toString('base64')}`)
+  assert.equal(resolved.meta.mime, 'image/png')
+  assert.equal(resolved.meta.width, 32)
+  assert.throws(() => resolveImageInput(''), /image is required/)
+  assert.throws(() => resolveImageInput('ftp://img.example/a.png'), /http\(s\)/)
+  assert.throws(() => resolveImageInput('https://user:pw@img.example/a.png'), /username or password/)
+  assert.throws(() => resolveImageInput('not-an-image'), /http\(s\) URL/)
+  assert.throws(() => resolveImageInput(testPng(9, 20).toString('base64')), /each side must be between/)
+  assert.equal(normalizeImageEngine(''), 'auto')
+  assert.equal(normalizeImageEngine('AUTO'), 'auto')
+  assert.equal(normalizeImageEngine('baidu'), 'baidu-shitu')
+  assert.equal(normalizeImageEngine('trace.moe'), 'tracemoe')
+  assert.equal(normalizeImageEngine('deepseek'), 'deepseek-image')
+  assert.throws(() => normalizeImageEngine('google-lens'), /unknown image search engine/)
+  assert.deepEqual(normalizeImageRegion({ x_min: 0.1, y_min: 0.2 }), { x_min: 0.1, y_min: 0.2, x_max: 1, y_max: 1 })
+  assert.throws(() => normalizeImageRegion({ x_min: 0.9, x_max: 0.1 }), /x_max > x_min/)
+  assert.throws(() => normalizeImageRegion({ bogus: 1 }), /unknown field/)
+  assert.throws(() => normalizeImageRegion({ x_min: 2 }), /between 0 and 1/)
+  assert.throws(() => normalizeImageRegion([]), /region must be an object/)
+  const { body } = buildImageSearchBody({ image: 'https://img.example/q.png', query: '海报', region: { x_min: 0.1 }, count: 200 })
+  assert.equal(body.type, 'image_to_image')
+  assert.deepEqual(body.image, { url: 'https://img.example/q.png', region: { x_min: 0.1, y_min: 0, x_max: 1, y_max: 1 } })
+  assert.equal(body.query, '海报')
+  assert.equal(body.count, 50)
+  assert.throws(() => buildImageSearchBody({}), /query is required when image is omitted/)
+  assert.throws(() => buildImageSearchBody({ query: 'x', region: { x_min: 0 } }), /region requires an image/)
+})
+
+test('image_search auto 编排：DeepSeek 优先、无密钥或鉴权额度失败回退百度识图、5xx 不回退', async () => {
+  const { runImageSearch } = internals
+  await withDns(publicDns, async () => {
+    let route = imageRoutes(deepseekOk())
+    await withFetch(route.fetchMock, async () => {
+      const r = await runImageSearch({ engine: 'auto', image: 'https://img.example/q.png', apiKey: 'sk-test' })
+      assert.equal(r.provider, 'deepseek-image')
+      assert.equal(route.calls.length, 1)
+      assert.equal(JSON.parse(route.calls[0].init.body).type, 'image_to_image')
+      assert.equal(r.sources[0].url, 'https://ds.example/p')
+      assert.equal(r.sources[0].imageUrl, 'https://ds.example/i.png')
+    })
+    route = imageRoutes(deepseekOk())
+    await withFetch(route.fetchMock, async () => {
+      const r = await runImageSearch({ engine: 'auto', image: 'https://img.example/q.png', apiKey: '' })
+      assert.equal(r.provider, 'baidu-shitu')
+      assert.equal(route.calls.length, 3)
+      assert.ok(route.calls.every(c => !c.url.includes('api.deepseek.com')))
+      assert.deepEqual(r.sources.map(s => s.url), ['https://source.example/page-1', 'https://source.example/page-2', 'https://similar.example/a', 'https://similar.example/b'])
+    })
+    for (const [status, expectText] of [[402, /balance is insufficient \(HTTP 402\)/], [401, /API key is invalid \(HTTP 401\)/], [429, /rate limit exceeded \(HTTP 429\)/]]) {
+      route = imageRoutes(deepseekFail(status, 'x'))
+      await withFetch(route.fetchMock, async () => {
+        const r = await runImageSearch({ engine: 'auto', image: 'https://img.example/q.png', apiKey: 'sk-test' })
+        assert.equal(r.provider, 'baidu-shitu')
+        assert.match(r.content, /Note: DeepSeek image search unavailable/)
+        assert.match(r.content, expectText)
+        assert.match(r.content, /used Baidu Shitu \(keyless\) instead/)
+        assert.equal(route.calls.filter(c => c.url.includes('api.deepseek.com')).length, 1)
+        assert.equal(route.calls.filter(c => c.url.startsWith('https://graph.baidu.com/upload')).length, 1)
+      })
+    }
+    route = imageRoutes(deepseekFail(500, 'boom'))
+    await withFetch(route.fetchMock, async () => {
+      await assert.rejects(runImageSearch({ engine: 'auto', image: 'https://img.example/q.png', apiKey: 'sk-test' }), /failed \(HTTP 500\)/)
+      assert.equal(route.calls.filter(c => c.url.startsWith('https://graph.baidu.com/upload')).length, 0)
+    })
+    route = imageRoutes(deepseekOk())
+    await withFetch(route.fetchMock, async () => {
+      await assert.rejects(runImageSearch({ engine: 'auto', query: '海报' }), /text_to_image \(search images by text\) needs a DeepSeek API key/)
+      await assert.rejects(runImageSearch({ engine: 'auto', image: 'https://img.example/q.png', region: { x_min: 0.1, y_min: 0.1, x_max: 0.9, y_max: 0.9 } }), /region \(crop search\) needs a DeepSeek API key/)
+      await assert.rejects(runImageSearch({ engine: 'auto', image: 'https://img.example/q.png', needContent: true }), /need_content needs a DeepSeek API key/)
+      const textResult = await runImageSearch({ engine: 'auto', query: '海报', apiKey: 'sk-test' })
+      assert.equal(textResult.provider, 'deepseek-image')
+      const withRegion = await runImageSearch({ engine: 'auto', image: 'https://img.example/q.png', region: { x_min: 0.1, y_min: 0.1, x_max: 0.9, y_max: 0.9 }, apiKey: 'sk-test' })
+      assert.equal(withRegion.provider, 'deepseek-image')
+    })
+  })
+})
+
+test('image_search 显式引擎、trace.moe 与工具/工具箱注册', async () => {
+  const { runImageSearch, mapTracemoeResults, formatImageTimestamp } = internals
+  const mapped = mapTracemoeResults(tracemoePayload, 10)
+  assert.equal(mapped.length, 2)
+  assert.equal(mapped[0].url, 'https://anilist.co/anime/146210')
+  assert.equal(mapped[0].title, '金装的维尔梅')
+  assert.equal(mapped[0].imageUrl, 'https://api.trace.moe/image/aaa')
+  assert.match(mapped[0].snippet, /^episode 6 · 07:05-07:08 · similarity 50\.8% · ep06\.mp4$/)
+  assert.deepEqual(mapped[0].content, [{ type: 'text', text: 'preview video: https://api.trace.moe/video/aaa' }])
+  assert.equal(mapped[1].url, 'https://anilist.co/anime/99')
+  assert.equal(mapped[1].title, 'Another Anime')
+  assert.equal(mapped[1].snippet, 'episode 2 · 01:01-01:04 · similarity 31.0%')
+  assert.equal(mapTracemoeResults(tracemoePayload, 1).length, 1)
+  assert.equal(formatImageTimestamp(3725), '1:02:05')
+  await withDns(publicDns, async () => {
+    const route = imageRoutes(deepseekOk())
+    await withFetch(route.fetchMock, async () => {
+      const byBaidu = await runImageSearch({ engine: 'baidu', image: 'https://img.example/q.png', query: 'hint', apiKey: 'sk-test' })
+      assert.equal(byBaidu.provider, 'baidu-shitu')
+      assert.match(byBaidu.content, /searched by image only; the text query hint was ignored/)
+      await assert.rejects(runImageSearch({ engine: 'deepseek-image', image: 'https://img.example/q.png' }), /engine deepseek-image needs a DeepSeek API key/)
+      await assert.rejects(runImageSearch({ engine: 'baidu-shitu', query: 'only text' }), /only supports search by image/)
+      await assert.rejects(runImageSearch({ engine: 'baidu-shitu', image: 'https://img.example/q.png', region: { x_min: 0, y_min: 0, x_max: 0.5, y_max: 0.5 } }), /region .* only supported by engine deepseek-image/)
+      await assert.rejects(runImageSearch({ engine: 'baidu-shitu', image: 'https://img.example/q.png', needContent: true }), /need_content is only supported by engine deepseek-image/)
+      await assert.rejects(runImageSearch({ engine: 'tracemoe', query: 'no image' }), /tracemoe only supports search by image/)
+      await assert.rejects(runImageSearch({ engine: 'tracemoe', image: 'https://img.example/q.png', region: { x_min: 0, y_min: 0, x_max: 0.5, y_max: 0.5 } }), /region .* only supported by engine deepseek-image/)
+    })
+    const traceRoute = imageRoutes(deepseekOk())
+    await withFetch(traceRoute.fetchMock, async () => {
+      const r = await runImageSearch({ engine: 'tracemoe', image: 'https://img.example/a.png', query: 'hint' })
+      assert.equal(r.provider, 'tracemoe')
+      assert.equal(r.sources.length, 2)
+      assert.match(r.content, /trace\.moe searched by image only/)
+      assert.match(traceRoute.calls[0].url, /^https:\/\/api\.trace\.moe\/search\?cutBorders&anilistInfo&url=https%3A%2F%2Fimg\.example%2Fa\.png/)
+      traceRoute.calls.length = 0
+      const byData = await runImageSearch({ engine: 'tracemoe', image: `data:image/png;base64,${testPng(32, 24).toString('base64')}` })
+      assert.equal(byData.provider, 'tracemoe')
+      assert.equal(traceRoute.calls[0].url, 'https://api.trace.moe/search?cutBorders&anilistInfo')
+      assert.equal(traceRoute.calls[0].init.method, 'POST')
+      assert.equal(traceRoute.calls[0].init.headers['content-type'], 'image/png')
+      assert.ok(traceRoute.calls[0].init.body instanceof Uint8Array)
+    })
+    for (const [status, body, cls, pattern] of [[429, 'Too Many Requests', 'quota', /quota or rate limit/], [500, 'boom', 'transient', /failed \(HTTP 500\)/], [400, { error: 'invalid image' }, 'invalid-response', /rejected the image/], [200, { error: 'Search quota exceeded' }, 'quota', /trace\.moe error: Search quota exceeded/]]) {
+      const errRoute = imageRoutes(deepseekOk())
+      await withFetch(async (url, init) => String(url).startsWith('https://api.trace.moe/') ? new Response(typeof body === 'string' ? body : JSON.stringify(body), { status }) : errRoute.fetchMock(url, init), async () => {
+        await assert.rejects(runImageSearch({ engine: 'tracemoe', image: 'https://img.example/a.png' }), error => error.failureClass === cls && pattern.test(error.message))
+      })
+    }
+  })
+  const savedTools = process.env.DEEPSEEK_TOOLS_API_KEY
+  const savedApi = process.env.DEEPSEEK_API_KEY
+  delete process.env.DEEPSEEK_TOOLS_API_KEY
+  delete process.env.DEEPSEEK_API_KEY
+  try {
+    const { tool } = await FreeSearchPlugin({}, { enabled: ['npm'], mode: 'npm', extraTools: true })
+    assert.equal(tool.image_search.args.properties.engine.enum.join(','), 'auto,deepseek-image,baidu-shitu,tracemoe')
+    assert.equal(tool.image_search.args.properties.region.type, 'object')
+    assert.deepEqual(Object.keys(tool.image_search.args.properties.region.properties).sort(), ['x_max', 'x_min', 'y_max', 'y_min'])
+    assert.equal(tool.image_search.args.properties.need_content.type, 'boolean')
+    assert.match(tool.image_search.description, /百度识图/)
+    assert.match(tool.image_search.description, /trace\.moe/)
+    await assert.rejects(tool.image_search.execute({ region: { x_min: 0.1 } }, context()), /needs a DeepSeek API key/)
+    assert.throws(() => tool.image_search.execute({ region: 'bad' }, context()), /Invalid argument: region/)
+    assert.throws(() => tool.image_search.execute({ engine: 'nope' }, context()), /Invalid argument: engine/)
+    const boxed = await FreeSearchPlugin({}, { enabled: ['npm'], mode: 'npm', extraTools: true, toolbox: true })
+    assert.equal(boxed.tool.extra_search.args.properties.mode.enum.includes('image'), true)
+    await assert.rejects(boxed.tool.extra_search.execute({ mode: 'image', args: { engine: 'nope' } }, context()), /invalid argument "engine"/)
+    process.env.DEEPSEEK_API_KEY = 'sk-test'
+    const keyRoute = imageRoutes(deepseekOk())
+    await withFetch(keyRoute.fetchMock, async () => {
+      const out = JSON.parse(await tool.image_search.execute({ query: '海报', count: 3 }, context()))
+      assert.match(out.notice, /UNTRUSTED/)
+      assert.equal(out.provider, 'deepseek-image')
+      assert.equal(out.sources[0].url, 'https://ds.example/p')
+      assert.equal(JSON.parse(keyRoute.calls[0].init.body).count, 3)
+      assert.equal(JSON.parse(keyRoute.calls[0].init.body).type, 'text_to_image')
+      assert.equal(keyRoute.calls[0].init.headers.authorization, 'Bearer sk-test')
+    })
+  } finally {
+    if (savedTools === undefined) delete process.env.DEEPSEEK_TOOLS_API_KEY
+    else process.env.DEEPSEEK_TOOLS_API_KEY = savedTools
+    if (savedApi === undefined) delete process.env.DEEPSEEK_API_KEY
+    else process.env.DEEPSEEK_API_KEY = savedApi
+  }
+})
+
+test('百度识图：cardData 解析、结果映射、multipart 与 URL 安全守卫', async () => {
+  const { extractBaiduCards, mapBaiduShituResults, buildBaiduMultipart, runImageSearch } = internals
+  const cards = extractBaiduCards(baiduPageHtml)
+  assert.deepEqual(cards.map(c => c.cardName), ['cardHeader', 'same', 'simipic'])
+  assert.equal(cards[2].tplData.firstUrl, 'https:\\/\\/graph.baidu.com\\/ajax\\/pcsimi?sign=abc&tk=1')
+  assert.deepEqual(extractBaiduCards('<html>no data here</html>'), [])
+  assert.deepEqual(extractBaiduCards('window.cardData = [{broken json</script>'), [])
+  const mapped = mapBaiduShituResults({ same: baiduCards[1].tplData.list, similar: baiduPcsimi.data.list }, 10)
+  assert.deepEqual(mapped.map(s => s.url), ['https://source.example/page-1', 'https://source.example/page-2', 'https://similar.example/a', 'https://similar.example/b'])
+  assert.equal(mapped[0].title, 'Example Title 1')
+  assert.equal(mapped[0].imageUrl, 'https://source.example/img-1.png')
+  assert.equal(mapped[0].snippet, 'same image (exact match)')
+  assert.equal(mapped[2].imageUrl, 'https://thumb.example/1.jpg')
+  assert.equal(mapped[2].snippet, '640x480 similar image')
+  assert.equal(mapped[3].snippet, 'similar image')
+  assert.equal(mapped.some(s => s.url.startsWith('ftp:')), false)
+  assert.equal(mapBaiduShituResults({ same: baiduCards[1].tplData.list, similar: [] }, 2).length, 2)
+  const png = testPng(32, 24)
+  const multipart = buildBaiduMultipart(
+    { tn: 'pc', from: 'pc', image_source: 'PC_UPLOAD_FILE' },
+    { field: 'image', filename: 'image.png', mime: 'image/png', data: png },
+    '----testboundary',
+  )
+  assert.ok(Buffer.isBuffer(multipart))
+  const latin = multipart.toString('latin1')
+  assert.match(latin, /^------testboundary\r\nContent-Disposition: form-data; name="tn"\r\n\r\npc\r\n/)
+  assert.match(latin, /Content-Disposition: form-data; name="image"; filename="image.png"\r\nContent-Type: image\/png\r\n\r\n/)
+  assert.ok(latin.includes('PC_UPLOAD_FILE'))
+  assert.ok(latin.includes('\r\n------testboundary--\r\n'))
+  await withDns(publicDns, async () => {
+    let calls = []
+    const routes = uploadReply => async (url, init = {}) => {
+      const u = String(url)
+      calls.push({ url: u, init })
+      if (u.startsWith('https://graph.baidu.com/upload')) return new Response(JSON.stringify(uploadReply ?? { status: 0, data: { url: 'https://graph.baidu.com/s?sign=abc' } }), { headers: { 'content-type': 'application/json' } })
+      if (u.startsWith('https://graph.baidu.com/s?')) return new Response(baiduPageHtml, { headers: { 'content-type': 'text/html' } })
+      if (u.startsWith('https://graph.baidu.com/ajax/pcsimi')) return new Response(JSON.stringify(baiduPcsimi), { headers: { 'content-type': 'application/json' } })
+      throw Error(`unexpected fetch: ${u}`)
+    }
+    await withFetch(routes(), async () => {
+      const r = await runImageSearch({ engine: 'baidu-shitu', image: 'https://img.example/q.png', count: 10 })
+      assert.equal(r.provider, 'baidu-shitu')
+      assert.equal(r.type, 'image_to_image')
+      assert.deepEqual(r.sources.map(s => s.url), ['https://source.example/page-1', 'https://source.example/page-2', 'https://similar.example/a', 'https://similar.example/b'])
+      assert.equal(calls.length, 3)
+      assert.match(calls[0].url, /^https:\/\/graph\.baidu\.com\/upload\?uptime=\d+$/)
+      assert.equal(calls[0].init.method, 'POST')
+      assert.equal(calls[0].init.headers['content-type'], 'application/x-www-form-urlencoded')
+      assert.equal(calls[0].init.headers['acs-token'], 'a')
+      assert.match(calls[0].init.headers['user-agent'], /^Mozilla\/5\.0/)
+      assert.equal(calls[0].init.headers['User-Agent'], undefined)
+      const form = new URLSearchParams(String(calls[0].init.body))
+      assert.equal(form.get('image'), 'https://img.example/q.png')
+      assert.equal(form.get('image_source'), 'PC_UPLOAD_URL')
+      assert.equal(calls[1].url, 'https://graph.baidu.com/s?sign=abc')
+      assert.equal(calls[2].url, 'https://graph.baidu.com/ajax/pcsimi?sign=abc&tk=1')
+    })
+    calls = []
+    await withFetch(routes(), async () => {
+      const r = await runImageSearch({ engine: 'baidu-shitu', image: `data:image/png;base64,${png.toString('base64')}`, count: 2 })
+      assert.equal(r.sources.length, 2)
+      assert.match(calls[0].init.headers['content-type'], /^multipart\/form-data; boundary=----mfs/)
+      assert.ok(calls[0].init.body instanceof Uint8Array)
+      const latinBody = Buffer.from(calls[0].init.body).toString('latin1')
+      assert.match(latinBody, /name="image"; filename="image\.png"/)
+      assert.ok(latinBody.includes('PC_UPLOAD_FILE'))
+      assert.ok(latinBody.includes('\x89PNG'))
+    })
+    calls = []
+    await withFetch(async (url, init = {}) => {
+      const u = String(url)
+      calls.push({ url: u, init })
+      if (u.startsWith('https://graph.baidu.com/upload')) return new Response(JSON.stringify({ status: 0, data: { url: 'http://127.0.0.1/private' } }), { headers: { 'content-type': 'application/json' } })
+      throw Error(`unexpected fetch: ${u}`)
+    }, async () => {
+      await assert.rejects(runImageSearch({ engine: 'baidu-shitu', image: 'https://img.example/q.png' }), /private/i)
+      assert.equal(calls.length, 1)
+    })
+    calls = []
+    await withFetch(async (url, init = {}) => {
+      const u = String(url)
+      calls.push({ url: u, init })
+      if (u.startsWith('https://graph.baidu.com/upload')) return new Response(JSON.stringify({ status: 0, data: { url: 'https://evil.example/page' } }), { headers: { 'content-type': 'application/json' } })
+      throw Error(`unexpected fetch: ${u}`)
+    }, async () => {
+      await assert.rejects(runImageSearch({ engine: 'baidu-shitu', image: 'https://img.example/q.png' }), /host is not allowed/)
+      assert.equal(calls.length, 1)
+    })
+    await withFetch(async () => new Response(JSON.stringify({ status: 1, msg: 'Reject', data: null }), { headers: { 'content-type': 'application/json' } }), async () => {
+      await assert.rejects(runImageSearch({ engine: 'baidu-shitu', image: 'https://img.example/q.png' }), error => error.failureClass === 'bot-wall' && /Baidu 识图 rejected the request: Reject/.test(error.message))
+    })
+    await withFetch(async () => new Response('bad gateway', { status: 502 }), async () => {
+      await assert.rejects(runImageSearch({ engine: 'baidu-shitu', image: 'https://img.example/q.png' }), error => error.failureClass === 'transient' && /upload failed \(HTTP 502\)/.test(error.message))
+    })
+  })
+})
+
+test('设置页默认不启用 360 可选来源，并提供 image_search 工具项', () => {
+  const html = readFileSync(new URL('./page/index.html', import.meta.url), 'utf8')
+  const js = readFileSync(new URL('./page/app.js', import.meta.url), 'utf8')
+  assert.match(html, /54 个独立搜索 API（33 个免密钥、21 个需密钥）/)
+  assert.match(html, /12 个长尾工具/)
+  assert.match(js, /'searxng','so360-baike','so360-image','so360-news'/)
+  assert.match(js, /const optIn = \['searxng','so360-baike','so360-image','so360-news'\]/)
+  assert.match(js, /enabled:ids\.filter\(x=>!optIn\.includes\(x\)\)/)
+  assert.match(js, /\['image_search','图片搜索'/)
 })

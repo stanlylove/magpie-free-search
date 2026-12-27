@@ -2,6 +2,42 @@
 
 本项目的插件版本、Git 标签和 GitHub Release 使用同一个版本号。每条记录同时标注本次同步的上游 `DDDMUC/dsh-free-search` 版本与提交，便于核对移植范围。
 
+## 0.15.3 — 2026-12-27
+
+上游基线：`DDDMUC/dsh-free-search` `1.5.6`（提交 `37a793f`）
+
+### 新增
+
+- 同步 `97e1a2f`：新增 3 个 360 垂直来源 `so360-baike`（360 百科）、`so360-image`（360 图片 JSON 接口 `image.so.com/j`，`sn=0` 首屏）、`so360-news`（360 新闻），含上游解析规则（百科直链与 `_360百科`/`cite` 清理、图片原图直链与尺寸/来源摘要、新闻外部直链过滤 `so.com` 内部跳转）。三者与 SearXNG 同为可选来源：加入 `FREE_ENGINES` / 设置页可选列表，但排除在 `DEFAULTS.enabled`、默认聚合池与自动路由之外（默认启用来源仍为 19 个）。
+- 同步 `c352dd6`、`ebc4237`、`310f0e4`：新增第 15 个扩展工具 `image_search`（工具箱 mode `image`）。
+  - `deepseek-image`：DeepSeek Search API 图片搜索（`POST /v1/tools/search`，支持 `text_to_image` / `image_to_image`、文字提示、`region` 局部框选、`need_content`），按成功请求计费；密钥只从进程环境变量 `DEEPSEEK_TOOLS_API_KEY`（或 `DEEPSEEK_API_KEY`）读取，不写入插件设置页。`deepseekBaseUrl` 设置与 `deepseek-tools` 来源共用。
+  - `baidu-shitu`：免密钥百度识图（上传图片 / 图片 URL → `window.cardData` → `pcsimi` 相似图），仅支持以图搜图；`auto` 在无 DeepSeek 密钥或 DeepSeek 返回 401/402/429 时自动回退。
+  - `tracemoe`：免密钥 trace.moe 动漫截图溯源，仅显式 `engine=tracemoe` 时调用；`auto` 从不选择。
+  - 输入支持 http(s) 图片地址、本地图片文件路径（`~` 展开）、data URL 与 base64；按文件头识别 JPEG / PNG / GIF / WebP，单边 10–8192 像素、最大 32 MiB。输出统一带 `notice`，来源 URL 经 `safeResultUrl` 过滤；上游 `error.class` 统一映射为本仓库的 `failureClass`。
+- 同步 `69a3b78` 的 SSRF 性能部分：`assertPublicHost` 增加 30 秒 DNS 缓存（最多 256 条）与并发 singleflight 去重，只缓存原始 `{address, family}[]`，每次请求仍重新校验私网、回环与保留地址。
+
+### 兼容与安全
+
+- 来源计数：独立来源 51 → 54（免密钥 30 → 33，需密钥 21 不变），聚合候选网页来源 20 → 23（默认启用仍为 19），`search` hook 入口 52 → 55；扩展工具 14 → 15，工具箱长尾工具 11 → 12。
+- 百度识图返回的结果页与相似图接口地址先经 `safeUrl` + `assertPublicHost` 校验，并限制为 `baidu.com` 域；重定向逐跳重新校验，拒绝私网、回环、内网与非 `baidu.com` 地址；相似图请求失败不影响同源结果。
+- 图片输入校验、请求超时、响应大小上限与取消信号均复用本仓库现有约束；未新增运行时依赖，模块顶层仍只导出 `FreeSearchPlugin` 一个函数入口。
+- `package.json` 版本、`UA`（3 处）、`magpie.summary`、设置页计数与文案同步到 `0.15.3`；`page/app.js` 默认启用集合排除 SearXNG 与 360 三个可选来源。
+- DeepSeek 图片搜索密钥始终从环境变量读取，不写入日志、缓存键或凭据文件；错误信息会对当前调用密钥做脱敏。
+
+### 未移植（DSH 专用）
+
+- `d06bd83` 活动面板 payload 显示（DSH UI 专用）。
+- `69a3b78` 的 unified engine registry 与 lazy MCP loaders（本仓库为单文件 Magpie 适配，无对应模块层）。
+- `ea2be19` Deep Research v2 Phase 1、侧栏标签、`local_html_search` 模块与默认 `parallelFetch=ask`（依赖上游 DSH 研究扩展 / host / ctx 桥接，本仓库无对应能力）。
+- 上游 README、截图、贡献者头像与 i18n / UI 资源提交。
+- 许可证：上游仍为 `MIT + No Capture License (MITNC-1.0)`，本仓库按用户要求继续使用 `MITNC-1.1` 并保留双方版权声明（见 `LICENSE`）；本次移植的 360 与图片搜索代码随本仓库按 `MITNC-1.1` 分发。
+
+### 验证
+
+- `node --check index.mjs`、`node --check page/app.js`、`node --check test.mjs`：通过。
+- `node --test test.mjs`：152 项全部通过（新增 360 解析与请求、DNS 缓存/singleflight、图片头识别与输入/region 校验、DeepSeek/Baidu/trace.moe 编排、百度 cardData/multipart/URL 守卫、设置页默认值等离线用例）。
+- 未在 Magpie GUI 中逐项点击验证 360 与图片工具的真实供应商请求；真实网络行为取决于供应商页面结构与配额。
+
 ## 0.15.2 — 2026-12-26
 
 上游基线：`DDDMUC/dsh-free-search` `1.5.2`（提交 `3ea792e`，仅版本号变更；功能代码基线为已同步的 `1a361da`）

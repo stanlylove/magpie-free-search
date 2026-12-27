@@ -1,6 +1,7 @@
 // 普通脚本而非 module：Magpie 的沙盒 iframe 可能具有不透明 origin，module 加载会触发 CORS。
 ;(async () => {
-  const ids = ['bing','ddg','ddg-lite','searxng','wikipedia','github','hackernews','npm','pypi','hex','openlibrary','crossref','arxiv','anysearch','tavily','firecrawl','you','exa','parallel','keenable']
+  const ids = ['bing','ddg','ddg-lite','searxng','so360-baike','so360-image','so360-news','wikipedia','github','hackernews','npm','pypi','hex','openlibrary','crossref','arxiv','anysearch','tavily','firecrawl','you','exa','parallel','keenable']
+  const optIn = ['searxng','so360-baike','so360-image','so360-news']
   const scholar = ['openalex','s2','pubmed','europepmc','dblp','zenodo','doaj','chinaxiv','openaire','scholar']
   const keyed = ['brave','zhipu','serpbase','serper','serply','outcrawl','specstream','tapline','searchapi','serpapi','deepseek-tools','perplexity','tinyfish','jina','baidu','doubao','kimi','aliyun','metaso','yuanbao','webz']
   const failureClasses = [
@@ -15,6 +16,7 @@
     ['web_search','网页搜索','自动选择来源并在失败时回退'],
     ['advanced_search','高级搜索','按天、周、月或年筛选时间范围'],
     ['multi_search','并发搜索','并发多个来源并合并重复链接'],
+    ['image_search','图片搜索','以图搜图或按文字找图；免密钥可用百度识图'],
     ['platform_search','平台搜索','GitHub、Hacker News、npm、PyPI、Wikipedia'],
     ['domain_search','领域搜索','软件包、图书、论文和代码仓库'],
     ['web_fetch','网页抓取','读取公开网页正文，拦截私网地址'],
@@ -33,7 +35,7 @@
     searchBudgetMs:0,
     engineTimeoutMs:0,
     qualityGate:false,
-    enabled:ids.filter(x=>x!=='searxng'),
+    enabled:ids.filter(x=>!optIn.includes(x)),
     fallback:['bing','ddg','ddg-lite','anysearch','tavily','you','wikipedia'],
     fallbackOn:failureClasses.map(([id])=>id),
     zhPool:['bing','ddg','wikipedia'],

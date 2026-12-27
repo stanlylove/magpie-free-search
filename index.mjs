@@ -9,7 +9,7 @@ import { basename, dirname, extname, join, relative as relativePath, resolve as 
 
 // Independent Magpie/OpenCode implementation inspired by dsh-free-search (MITNC-1.1).
 // Options are supplied through magpie plugin options or the bundled settings page.
-const FREE_ENGINES = ['bing', 'ddg', 'ddg-lite', 'searxng', 'wikipedia', 'github', 'hackernews', 'npm', 'pypi', 'hex', 'openlibrary', 'crossref', 'arxiv', 'openalex', 's2', 'pubmed', 'europepmc', 'dblp', 'zenodo', 'doaj', 'chinaxiv', 'openaire', 'scholar', 'anysearch', 'tavily', 'firecrawl', 'you', 'exa', 'parallel', 'keenable']
+const FREE_ENGINES = ['bing', 'ddg', 'ddg-lite', 'searxng', 'so360-baike', 'so360-image', 'so360-news', 'wikipedia', 'github', 'hackernews', 'npm', 'pypi', 'hex', 'openlibrary', 'crossref', 'arxiv', 'openalex', 's2', 'pubmed', 'europepmc', 'dblp', 'zenodo', 'doaj', 'chinaxiv', 'openaire', 'scholar', 'anysearch', 'tavily', 'firecrawl', 'you', 'exa', 'parallel', 'keenable']
 const KEY_ENGINES = ['brave', 'zhipu', 'serpbase', 'serper', 'serply', 'outcrawl', 'specstream', 'tapline', 'searchapi', 'serpapi', 'deepseek-tools', 'perplexity', 'tinyfish', 'jina', 'baidu', 'doubao', 'kimi', 'aliyun', 'metaso', 'yuanbao', 'webz']
 const ENGINES = [...FREE_ENGINES, ...KEY_ENGINES]
 // Scholarly verticals are independent search APIs. They are deliberately kept
@@ -23,8 +23,11 @@ const SCHOLAR_WEIGHTS = { openalex: 1, crossref: 0.95, s2: 0.95, arxiv: 0.85, pu
 const AGGREGATE_ENGINES = FREE_ENGINES.filter(e => !ACADEMIC_ENGINES.includes(e))
 const REQUIRED_KEY = new Set(KEY_ENGINES)
 const OPTIONAL_KEY_ENGINES = new Set(['anysearch', 'tavily', 'firecrawl', 'you', 'exa', 'parallel', 'keenable'])
+// Opt-in keyless engines (upstream 1.5.3): available for explicit selection but
+// kept out of the default aggregate pool, fallback chain and auto routing.
+const OPT_IN_ENGINES = new Set(['searxng', 'so360-baike', 'so360-image', 'so360-news'])
 const FAILURE_CLASSES = ['quota', 'auth', 'bot-wall', 'transient', 'invalid-response', 'unknown']
-const TOOL_IDS = ['web_search', 'advanced_search', 'multi_search', 'platform_search', 'domain_search', 'web_fetch', 'research', 'free_search_test', 'cache_search', 'file_search', 'video_search', 'weather', 'scholar_fulltext', 'scholar_citations']
+const TOOL_IDS = ['web_search', 'advanced_search', 'multi_search', 'image_search', 'platform_search', 'domain_search', 'web_fetch', 'research', 'free_search_test', 'cache_search', 'file_search', 'video_search', 'weather', 'scholar_fulltext', 'scholar_citations']
 // One-tool toolbox (upstream 1.3.0): with `toolbox: true` these long-tail tools
 // are not declared to the model; a single `extra_search({mode, args})` tool
 // reaches them. `advanced_search` stays top-level, as upstream keeps it.
@@ -33,6 +36,7 @@ const TOOLBOX_MODES = [
   ['video', 'video_search', '{query, source?} 搜索视频'],
   ['domain', 'domain_search', '{query, source} 软件包、图书、论文与代码仓库'],
   ['multi', 'multi_search', '{query, timeRange?} 并发多个来源并合并去重'],
+  ['image', 'image_search', '{image?|query, region?, count?, engine?, need_content?} 以图搜图或按文字找图'],
   ['research', 'research', '{question, depth?} 多引擎搜索并抓取网页生成证据包'],
   ['cache', 'cache_search', '{query} 检索已抓取网页正文与近期搜索摘要'],
   ['file', 'file_search', '{query, path?, glob?} 搜索本地文本文件'],
@@ -59,7 +63,10 @@ function toolArgProblems(definition, args) {
     if (value === undefined) continue
     const rule = declared[key]
     if (!rule) continue
-    if (typeof value !== rule.type) problems.push(`invalid argument "${key}": expected ${rule.type}`)
+    const badType = rule.type === 'object'
+      ? value === null || typeof value !== 'object' || Array.isArray(value)
+      : typeof value !== rule.type
+    if (badType) problems.push(`invalid argument "${key}": expected ${rule.type}`)
     else if (rule.enum && !rule.enum.includes(value)) problems.push(`invalid argument "${key}": expected one of ${rule.enum.join(', ')}`)
   }
   return problems
@@ -113,7 +120,7 @@ const ENGINE_TIMEOUT_AUTO_MAX_MS = 10000
 const ATTEMPT_TIMEOUT_COOLDOWN_MS = 60000
 const MULTI_RESULTS_DEFAULT = 20
 const MULTI_RESULTS_MAX = 100
-const NAMES = {bing:'Bing',ddg:'DuckDuckGo', 'ddg-lite':'DuckDuckGo Lite',searxng:'SearXNG',wikipedia:'Wikipedia',github:'GitHub',hackernews:'Hacker News',npm:'npm',pypi:'PyPI',hex:'Hex.pm',openlibrary:'Open Library',crossref:'Crossref',arxiv:'arXiv',openalex:'OpenAlex',s2:'Semantic Scholar',pubmed:'PubMed',europepmc:'Europe PMC',dblp:'dblp',zenodo:'Zenodo',doaj:'DOAJ',chinaxiv:'ChinaXiv',openaire:'OpenAIRE',scholar:'学术聚合 Scholar',anysearch:'AnySearch',tavily:'Tavily',firecrawl:'Firecrawl',you:'You.com',exa:'Exa',parallel:'Parallel',keenable:'Keenable',brave:'Brave Search',zhipu:'智谱 Web Search',serpbase:'SerpBase',serper:'Serper',serply:'Serply',outcrawl:'Outcrawl',specstream:'SpecStream',tapline:'Tapline',searchapi:'SearchApi',serpapi:'SerpApi', 'deepseek-tools':'DeepSeek 原生搜索',perplexity:'Perplexity',tinyfish:'TinyFish',jina:'Jina Search',baidu:'百度千帆 AI 搜索',doubao:'豆包联网搜索',kimi:'Kimi 联网搜索',aliyun:'阿里云百炼搜索',metaso:'秘塔搜索',yuanbao:'腾讯元宝搜索',webz:'Webz.io 新闻搜索'}
+const NAMES = {bing:'Bing',ddg:'DuckDuckGo', 'ddg-lite':'DuckDuckGo Lite',searxng:'SearXNG','so360-baike':'360 百科','so360-image':'360 图片','so360-news':'360 新闻',wikipedia:'Wikipedia',github:'GitHub',hackernews:'Hacker News',npm:'npm',pypi:'PyPI',hex:'Hex.pm',openlibrary:'Open Library',crossref:'Crossref',arxiv:'arXiv',openalex:'OpenAlex',s2:'Semantic Scholar',pubmed:'PubMed',europepmc:'Europe PMC',dblp:'dblp',zenodo:'Zenodo',doaj:'DOAJ',chinaxiv:'ChinaXiv',openaire:'OpenAIRE',scholar:'学术聚合 Scholar',anysearch:'AnySearch',tavily:'Tavily',firecrawl:'Firecrawl',you:'You.com',exa:'Exa',parallel:'Parallel',keenable:'Keenable',brave:'Brave Search',zhipu:'智谱 Web Search',serpbase:'SerpBase',serper:'Serper',serply:'Serply',outcrawl:'Outcrawl',specstream:'SpecStream',tapline:'Tapline',searchapi:'SearchApi',serpapi:'SerpApi', 'deepseek-tools':'DeepSeek 原生搜索',perplexity:'Perplexity',tinyfish:'TinyFish',jina:'Jina Search',baidu:'百度千帆 AI 搜索',doubao:'豆包联网搜索',kimi:'Kimi 联网搜索',aliyun:'阿里云百炼搜索',metaso:'秘塔搜索',yuanbao:'腾讯元宝搜索',webz:'Webz.io 新闻搜索'}
 const KEYED = new Set(['anysearch','tavily','firecrawl','you','exa','parallel','keenable',...KEY_ENGINES])
 const KEY_URLS = {anysearch:'https://www.anysearch.com/',tavily:'https://app.tavily.com/',firecrawl:'https://www.firecrawl.dev/',you:'https://you.com/platform/api-keys',exa:'https://dashboard.exa.ai/api-keys',parallel:'https://platform.parallel.ai/',keenable:'https://keenable.ai/',brave:'https://api-dashboard.search.brave.com',zhipu:'https://bigmodel.cn/apikey/platform',serpbase:'https://serpbase.dev',serper:'https://serper.dev',serply:'https://serply.io',outcrawl:'https://outcrawl.ai',specstream:'https://specstream.ai/signup',tapline:'https://tapline.sh',searchapi:'https://www.searchapi.io/',serpapi:'https://serpapi.com/','deepseek-tools':'https://platform.deepseek.com/api_keys',perplexity:'https://www.perplexity.ai/settings/api',tinyfish:'https://agent.tinyfish.ai/api-keys',jina:'https://jina.ai',baidu:'https://console.bce.baidu.com/qianfan/overview',doubao:'https://console.volcengine.com/search-infinity/web-search',kimi:'https://platform.moonshot.cn/console/api-keys',aliyun:'https://bailian.console.aliyun.com/',metaso:'https://metaso.cn/api',yuanbao:'https://console.cloud.tencent.com/wsapi',webz:'https://app.webz.io/login/signup'}
 const DEFAULTS = {
@@ -122,7 +129,7 @@ const DEFAULTS = {
   searchBudgetMs: 0,
   engineTimeoutMs: 0,
   qualityGate: 'off',
-  enabled: AGGREGATE_ENGINES.filter(e => e !== 'searxng'),
+  enabled: AGGREGATE_ENGINES.filter(e => !OPT_IN_ENGINES.has(e)),
   fallback: ['bing', 'ddg', 'ddg-lite', 'anysearch', 'tavily', 'you', 'wikipedia'],
   fallbackOn: [...FAILURE_CLASSES],
   zhPool: ['bing', 'ddg', 'wikipedia'],
@@ -157,18 +164,24 @@ const DEFAULTS = {
   extraTools: false,
   toolbox: false,
 }
-const UA = 'magpie-free-search-port/0.15.2 (+https://github.com/stanlylove/magpie-free-search)'
+const UA = 'magpie-free-search-port/0.15.3 (+https://github.com/stanlylove/magpie-free-search)'
 const memory = new Map(), cooling = new Map(), documents = new Map()
 // Magpie accepts JSON Schema directly. Avoid Bun's implicit network install of
 // @opencode-ai/plugin when loading an unpacked local folder (20s host deadline).
 function field(type, values) {
   return { type, ...(values ? { enum: values } : {}), optional() { return { type, ...(values ? { enum: values } : {}), isOptional: true } } }
 }
-const S = { string: () => field('string'), number: () => field('number'), boolean: () => field('boolean'), enum: values => field('string',values) }
+const S = {
+  string: () => field('string'), number: () => field('number'), boolean: () => field('boolean'), enum: values => field('string',values),
+  object: properties => {
+    const schema = { type: 'object', properties, additionalProperties: false }
+    return { ...schema, optional() { return { ...schema, isOptional: true } } }
+  },
+}
 function tool(def) {
   const shape=def.args ?? {},properties={},required=[]
   for(const [key,value] of Object.entries(shape)) {
-    properties[key]={type:value.type,...(value.enum?{enum:value.enum}:{})}
+    properties[key]={type:value.type,...(value.enum?{enum:value.enum}:{}),...(value.properties?{properties:value.properties,additionalProperties:false}:{})}
     if(!value.isOptional)required.push(key)
   }
   return { description:def.description,args:{type:'object',properties,required,additionalProperties:false},execute(args,ctx) {
@@ -176,7 +189,8 @@ function tool(def) {
     for(const [key,property] of Object.entries(properties)) {
       const value=args[key]
       if(value===undefined) {if(required.includes(key))throw Error(`Missing required argument: ${key}`);continue}
-      if(typeof value!==property.type||property.enum&&!property.enum.includes(value))throw Error(`Invalid argument: ${key}`)
+      const badType=property.type==='object'?(!value||typeof value!=='object'||Array.isArray(value)):typeof value!==property.type
+      if(badType||property.enum&&!property.enum.includes(value))throw Error(`Invalid argument: ${key}`)
     }
     return def.execute(args,ctx)
   }}
@@ -400,13 +414,52 @@ function privateAddress(ip) {
   }
   return privateIpv4(ipv4Tuple(value))
 }
+// Short-TTL DNS cache with in-flight singleflight (upstream 1.5.4 onwards).
+// Only raw `{address, family}[]` is cached — never a policy verdict — so every
+// caller still re-checks `privateAddress()` against the current IP rules.
+const DNS_CACHE_TTL_MS = 30_000
+const DNS_CACHE_MAX = 256
+const dnsCache = new Map()
+const dnsInflight = new Map()
+let dnsResolver = lookup
+function clearDnsCache() { dnsCache.clear(); dnsInflight.clear() }
+// Test/diagnostic hook: pass null to restore the node:dns resolver.
+function setDnsResolver(resolver) {
+  const previous = dnsResolver
+  dnsResolver = typeof resolver === 'function' ? resolver : lookup
+  clearDnsCache()
+  return previous
+}
+function lookupHostCached(host, ttlMs = DNS_CACHE_TTL_MS, resolver = dnsResolver) {
+  const key = host.toLowerCase()
+  if (ttlMs > 0) {
+    const hit = dnsCache.get(key)
+    if (hit && Date.now() < hit.expiresAt) return Promise.resolve(hit.addresses)
+    if (hit) dnsCache.delete(key)
+  }
+  const pending = dnsInflight.get(key)
+  if (pending) return pending
+  const promise = Promise.resolve().then(() => resolver(host, { all: true })).then(result => {
+    const addresses = Array.isArray(result) ? result : [result]
+    if (ttlMs > 0 && addresses.length > 0) {
+      if (dnsCache.size >= DNS_CACHE_MAX && !dnsCache.has(key)) {
+        const oldest = dnsCache.keys().next().value
+        if (oldest !== undefined) dnsCache.delete(oldest)
+      }
+      dnsCache.set(key, { addresses, expiresAt: Date.now() + ttlMs })
+    }
+    return addresses
+  }).finally(() => { dnsInflight.delete(key) })
+  dnsInflight.set(key, promise)
+  return promise
+}
 async function assertPublicHost(u) {
   const host=u.hostname.replace(/^\[|\]$/g,'')
   if(isIP(host)) {
     if(privateAddress(host))throw Error('URL resolves to a private or reserved address')
     return
   }
-  const addresses=await lookup(host,{all:true})
+  const addresses=await lookupHostCached(host)
   if(!addresses.length||addresses.some(x=>privateAddress(x.address)))throw Error('URL resolves to a private or reserved address')
 }
 async function readLimited(response,limit) {
@@ -1217,6 +1270,110 @@ function clean(items, o, engine) {
 }
 const qualitySuffix = x => { const parts=[]; if(Number.isFinite(x?.score))parts.push(`score ${Math.round(x.score*100)/100}`); if(Number.isFinite(x?.authority))parts.push(`authority ${x.authority}`); if(Array.isArray(x?.authors)&&x.authors.length){const shown=x.authors.slice(0,3).join(', ');parts.push(x.authors.length>3?`${shown} +${x.authors.length-3}`:shown)}; if(x?.venue)parts.push(x.venue); if(Number.isFinite(x?.citations))parts.push(`cited ${x.citations}`); if(x?.doi)parts.push(`doi:${x.doi}`); if(x?.oaUrl)parts.push(`OA: ${x.oaUrl}`); return parts.length?` [${parts.join(' · ')}]`:'' }
 const parseHtml = (html, re) => [...html.matchAll(re)].map(m => ({ url: m[1]?.replace(/&amp;/g,'&'), title:text(m[2]), snippet:text(m[3] || '') }))
+// 360 vertical SERP engines (upstream 1.5.3): Baike / Images / News. They are
+// opt-in (see OPT_IN_ENGINES) and never join the default aggregate pool.
+const SERP_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+const SERP_HEADERS = { 'User-Agent': SERP_UA, 'Accept-Language': 'zh-CN,zh;q=0.9', 'Cache-Control': 'no-cache' }
+const HTML_ENTITIES = { nbsp: ' ', ensp: ' ', emsp: ' ', thinsp: ' ', middot: '·', mdash: '—', ndash: '–', hellip: '…', ldquo: '“', rdquo: '”', lsquo: '‘', rsquo: '’', laquo: '«', raquo: '»', times: '×', divide: '÷', copy: '©', reg: '®', trade: '™', deg: '°' }
+function decodeHtmlEntities(value) {
+  return String(value ?? '').replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (match, name) => {
+    const key = name.toLowerCase()
+    if (Object.hasOwn(HTML_ENTITIES, key)) return HTML_ENTITIES[key]
+    if (key.startsWith('#x') || key.startsWith('#')) {
+      const hex = key.startsWith('#x')
+      const code = Number.parseInt(key.slice(hex ? 2 : 1), hex ? 16 : 10)
+      return Number.isFinite(code) && code > 0 && code < 0x110000 ? String.fromCodePoint(code) : match
+    }
+    return match
+  })
+}
+function serpHtmlText(value, limit = 400) {
+  return text(decodeHtmlEntities(String(value ?? '').replace(/<script\b[\s\S]*?<\/script>/gi, ' ').replace(/<style\b[\s\S]*?<\/style>/gi, ' ')), limit)
+}
+const serpTitle = value => clip(serpHtmlText(value, 400).replace(/^[\s\-–—|·•]+|[\s\-–—|·•]+$/g, ''), 240)
+const serpSnippet = value => {
+  const s = serpHtmlText(value, 401)
+  return s.length > 400 ? `${clip(s, 400)}…` : s
+}
+const unescapeSerpHref = value => decodeHtmlEntities(String(value ?? '')).replace(/^\/\//, 'https://')
+function pushSerpResult(results, seen, title, url, snippet) {
+  const clean = serpTitle(title)
+  const href = unescapeSerpHref(url)
+  if (!clean || clean.length < 2 || !/^https?:\/\//i.test(href) || seen.has(href)) return
+  seen.add(href)
+  results.push({ title: clean, url: href, snippet: serpSnippet(snippet ?? '') })
+}
+function resListBlocks(html) {
+  const re = /<li\b[^>]*\bclass\s*=\s*"[^"]*\bres-list\b[^"]*"[^>]*>/gi
+  const starts = []
+  let match
+  while ((match = re.exec(html)) !== null) starts.push(match.index)
+  return starts.map((start, i) => html.slice(start, i + 1 < starts.length ? starts[i + 1] : html.length))
+}
+function parseSo360Baike(html) {
+  const results = [], seen = new Set()
+  for (const block of resListBlocks(String(html ?? ''))) {
+    const link = /<h3\b[^>]*\bres-title[\s\S]*?<a\b[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/i.exec(block)
+    let href = link ? unescapeSerpHref(link[1]) : ''
+    if (href.startsWith('/')) href = `https://baike.so.com${href}`
+    if (!/^https?:\/\/baike\.so\.com\/doc\/[^?\s"]+\.html/i.test(href)) {
+      const doc = block.match(/href="(https?:\/\/baike\.so\.com\/doc\/[^?\s"]+\.html[^"]*|\/doc\/[^?\s"]+\.html[^"]*)"/i)
+      href = doc ? unescapeSerpHref(doc[1]) : ''
+      if (href.startsWith('/')) href = `https://baike.so.com${href}`
+    }
+    if (!/^https?:\/\/baike\.so\.com\/doc\/[^?\s"]+\.html/i.test(href)) continue
+    const rawTitle = serpTitle(link?.[2] ?? '')
+    const title = rawTitle.replace(/[_\-—]\s*360百科$/i, '').trim() || rawTitle
+    const desc = /<p\b[^>]*class="[^"]*\bres-desc\b[^"]*"[^>]*>([\s\S]*?)<\/p>/i.exec(block)
+    pushSerpResult(results, seen, title, href, desc ? desc[1].replace(/<cite\b[\s\S]*$/i, '') : '')
+  }
+  return results
+}
+function parseSo360Image(jsonText) {
+  let data
+  try { data = JSON.parse(String(jsonText ?? '')) } catch { throw Error('360 Images returned invalid JSON') }
+  const list = Array.isArray(data?.list) ? data.list : []
+  const results = [], seen = new Set()
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue
+    const url = unescapeSerpHref(String(item.img || item.thumb || item.link || '').trim())
+    const title = serpTitle(item.title ?? '')
+    if (!/^https?:\/\//i.test(url) || title.length < 2 || seen.has(url)) continue
+    const dims = [
+      item.width && item.height ? `${item.width}×${item.height}` : '',
+      item.imgsize ? String(item.imgsize) : '',
+      item.imgtype ? String(item.imgtype).toUpperCase() : '',
+      item.site ? `来源 ${item.site}` : '',
+    ].filter(Boolean).join(' · ')
+    seen.add(url)
+    results.push({ title, url, snippet: dims })
+  }
+  return results
+}
+function parseSo360News(html) {
+  const results = [], seen = new Set()
+  const isInternal = value => {
+    try {
+      const host = new URL(value).hostname.toLowerCase()
+      return /(^|\.)(so\.com|360\.cn|360\.com)$/.test(host) || /qhimg|qhimgs|360tres|qihoo/i.test(host)
+    } catch { return true }
+  }
+  for (const block of resListBlocks(String(html ?? ''))) {
+    let url = unescapeSerpHref(block.match(/\bdata-url="([^"]+)"/i)?.[1] ?? '')
+    if (!/^https?:\/\//i.test(url) || isInternal(url)) {
+      const hrefs = [...block.matchAll(/href="([^"]+)"/gi)]
+        .map(m => unescapeSerpHref(m[1]))
+        .filter(h => /^https?:\/\//i.test(h) && !isInternal(h))
+      url = hrefs[0] ?? ''
+    }
+    if (!url || !/^https?:\/\//i.test(url) || isInternal(url)) continue
+    const title = block.match(/<div\b[^>]*class="[^"]*\bg-txt-inner\b[^"]*"[^>]*>([\s\S]*?)<\/div>/i)?.[1]
+      ?? block.match(/\btitle="([^"]{4,})"/i)?.[1] ?? ''
+    const summary = block.match(/<(?:p|span)\b[^>]*class="[^"]*\bsummary\b[^"]*"[^>]*>([\s\S]*?)<\/(?:p|span)>/i)?.[1] ?? ''
+    pushSerpResult(results, seen, title, url, summary)
+  }
+  return results
+}
 const RANGE_DAYS = {day:1,week:7,month:30,year:365}
 const BING_TIME_FILTER = { day:'ez1', week:'ez2', month:'ez3', year:'ez4' }
 const keyDays = timeRange => RANGE_DAYS[timeRange]
@@ -1557,6 +1714,579 @@ async function runScholar(q, o, signal, timeRange) {
   if (!rows.length) throw Error(`No scholar results${failures.length ? ` (${failures.join('; ')})` : ''}`)
   return rows
 }
+// ---------- image search (upstream 1.5.3-1.5.5): DeepSeek / Baidu Shitu / trace.moe ----------
+const IMAGE_SEARCH_MAX_BYTES = 32 * 1024 * 1024
+const IMAGE_SEARCH_URL_MAX_CHARS = 8192
+const IMAGE_SEARCH_MIN_SIDE = 10
+const IMAGE_SEARCH_MAX_SIDE = 8192
+const IMAGE_SEARCH_DEFAULT_COUNT = 10
+const IMAGE_SEARCH_MAX_COUNT = 50
+const IMAGE_SEARCH_QUERY_MAX_CHARS = 10000
+const IMAGE_SEARCH_TYPES = ['text_to_image', 'image_to_image']
+const IMAGE_ENGINE_AUTO = 'auto'
+const IMAGE_ENGINE_IDS = ['deepseek-image', 'baidu-shitu', 'tracemoe']
+const IMAGE_ENGINE_ALIASES = { 'deepseek-image': 'deepseek-image', deepseek: 'deepseek-image', 'baidu-shitu': 'baidu-shitu', baidu: 'baidu-shitu', 'baidu-image': 'baidu-shitu', tracemoe: 'tracemoe', 'trace.moe': 'tracemoe', 'trace-moe': 'tracemoe' }
+const BAIDU_UPLOAD_URL = 'https://graph.baidu.com/upload'
+const BAIDU_REFERER = 'https://graph.baidu.com/pcpage/index?tpl_from=pc'
+const TRACEMOE_SEARCH_URL = 'https://api.trace.moe/search'
+const IMAGE_MIB = 1024 * 1024
+function imageError(message, failureClass) { return Object.assign(Error(message), { failureClass }) }
+function sniffImage(buffer) {
+  if (!Buffer.isBuffer(buffer) || buffer.length < 12) return null
+  if (buffer.length >= 24 && buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47 && buffer[4] === 0x0d && buffer[5] === 0x0a && buffer[6] === 0x1a && buffer[7] === 0x0a) {
+    return { mime: 'image/png', width: buffer.readUInt32BE(16), height: buffer.readUInt32BE(20) }
+  }
+  const gifHead = buffer.toString('ascii', 0, 6)
+  if (gifHead === 'GIF87a' || gifHead === 'GIF89a') return { mime: 'image/gif', width: buffer.readUInt16LE(6), height: buffer.readUInt16LE(8) }
+  if (buffer[0] === 0xff && buffer[1] === 0xd8) {
+    let i = 2
+    while (i + 3 < buffer.length) {
+      if (buffer[i] !== 0xff) { i += 1; continue }
+      const marker = buffer[i + 1]
+      if (marker === 0xff) { i += 1; continue }
+      if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) { i += 2; continue }
+      if (marker === 0xd9 || marker === 0xda) break
+      if (i + 4 > buffer.length) break
+      const length = buffer.readUInt16BE(i + 2)
+      if (length < 2) break
+      if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
+        if (i + 9 > buffer.length) break
+        return { mime: 'image/jpeg', height: buffer.readUInt16BE(i + 5), width: buffer.readUInt16BE(i + 7) }
+      }
+      i += 2 + length
+    }
+    return { mime: 'image/jpeg', width: 0, height: 0 }
+  }
+  if (buffer.length >= 16 && buffer.toString('ascii', 0, 4) === 'RIFF' && buffer.toString('ascii', 8, 12) === 'WEBP') {
+    const chunk = buffer.toString('ascii', 12, 16)
+    if (chunk === 'VP8X' && buffer.length >= 30) {
+      const width = 1 + (buffer[24] | (buffer[25] << 8) | (buffer[26] << 16))
+      const height = 1 + (buffer[27] | (buffer[28] << 8) | (buffer[29] << 16))
+      return { mime: 'image/webp', width, height }
+    }
+    if (chunk === 'VP8 ' && buffer.length >= 30) return { mime: 'image/webp', width: buffer.readUInt16LE(26) & 0x3fff, height: buffer.readUInt16LE(28) & 0x3fff }
+    if (chunk === 'VP8L' && buffer.length >= 25) {
+      const bits = buffer.readUInt32LE(21)
+      return { mime: 'image/webp', width: 1 + (bits & 0x3fff), height: 1 + ((bits >> 14) & 0x3fff) }
+    }
+    return { mime: 'image/webp', width: 0, height: 0 }
+  }
+  return null
+}
+function assertImageSides(info, label = 'image') {
+  const { width, height } = info ?? {}
+  if (!width || !height) return
+  if (width < IMAGE_SEARCH_MIN_SIDE || height < IMAGE_SEARCH_MIN_SIDE || width > IMAGE_SEARCH_MAX_SIDE || height > IMAGE_SEARCH_MAX_SIDE) {
+    throw Error(`${label} is ${width}x${height}; each side must be between ${IMAGE_SEARCH_MIN_SIDE} and ${IMAGE_SEARCH_MAX_SIDE} pixels`)
+  }
+}
+function resolveImageUrl(value) {
+  const raw = String(value ?? '').trim()
+  if (raw === '') throw Error('image URL is empty')
+  if (raw.length > IMAGE_SEARCH_URL_MAX_CHARS) throw Error(`image URL is too long (${raw.length} chars, max ${IMAGE_SEARCH_URL_MAX_CHARS})`)
+  let url
+  try { url = new URL(raw) } catch { throw Error('image must be an http(s) URL, an existing local image file, or base64 data') }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') throw Error('image URL must be http(s)')
+  if (!url.hostname) throw Error('image URL must include a host')
+  if (url.username !== '' || url.password !== '') throw Error('image URL must not carry a username or password')
+  return { url: url.toString() }
+}
+function resolveImageBase64(value) {
+  const clean = String(value ?? '').replace(/\s+/g, '')
+  if (clean === '' || !/^[A-Za-z0-9+/]+={0,2}$/.test(clean)) throw Error('image base64 is not valid standard base64')
+  const padding = clean.endsWith('==') ? 2 : clean.endsWith('=') ? 1 : 0
+  const bytes = Math.floor((clean.length * 3) / 4) - padding
+  if (bytes > IMAGE_SEARCH_MAX_BYTES) throw Error(`image is too large (${(bytes / IMAGE_MIB).toFixed(1)} MiB, max 32 MiB)`)
+  const buffer = Buffer.from(clean, 'base64')
+  const info = sniffImage(buffer)
+  if (!info) throw Error('unsupported image format (use JPEG, PNG, GIF or WebP)')
+  assertImageSides(info)
+  return { base64: clean, meta: { ...info, bytes } }
+}
+function resolveImageFile(filePath, fileStat) {
+  const info = fileStat ?? statSync(filePath)
+  if (info.size > IMAGE_SEARCH_MAX_BYTES) throw Error(`image file is too large (${(info.size / IMAGE_MIB).toFixed(1)} MiB, max 32 MiB)`)
+  const buffer = readFileSync(filePath)
+  const sniffed = sniffImage(buffer)
+  if (!sniffed) throw Error('unsupported image format (use JPEG, PNG, GIF or WebP)')
+  assertImageSides(sniffed)
+  return { base64: buffer.toString('base64'), meta: { ...sniffed, bytes: buffer.length, file: filePath } }
+}
+function resolveImageInput(image) {
+  const raw = typeof image === 'string' ? image.trim() : ''
+  if (raw === '') throw Error('image is required: pass an http(s) image URL, a local image file path, or base64')
+  if (/^data:image\/[a-z0-9.+-]+;base64,/i.test(raw)) return resolveImageBase64(raw.slice(raw.indexOf(',') + 1))
+  if (/^https?:\/\//i.test(raw)) return resolveImageUrl(raw)
+  const filePath = raw.startsWith('~') ? join(homedir(), raw.slice(1)) : raw
+  let fileStat = null
+  try { fileStat = statSync(filePath) } catch { fileStat = null }
+  if (fileStat !== null && fileStat.isFile()) return resolveImageFile(filePath, fileStat)
+  const compact = raw.replace(/\s+/g, '')
+  if (/^[A-Za-z0-9+/]+={0,2}$/.test(compact) && compact.length >= 16) {
+    try { return resolveImageBase64(compact) } catch (error) {
+      if (!/unsupported image format/.test(String(error?.message ?? ''))) throw error
+    }
+  }
+  throw Error('image must be an http(s) URL, an existing local image file, or base64 data')
+}
+function imageEngineMeta(id) { return IMAGE_ENGINES.find(engine => engine.id === id) }
+const IMAGE_ENGINES = [
+  { id: 'deepseek-image', label: { zh: 'DeepSeek 图片搜索', en: 'DeepSeek Image Search' }, keyless: false, explicitOnly: false, textToImage: true, imageToImage: true, region: true, content: true },
+  { id: 'baidu-shitu', label: { zh: '百度识图', en: 'Baidu Shitu' }, keyless: true, explicitOnly: false, textToImage: false, imageToImage: true, region: false, content: false },
+  { id: 'tracemoe', label: { zh: 'trace.moe', en: 'trace.moe' }, keyless: true, explicitOnly: true, textToImage: false, imageToImage: true, region: false, content: false },
+]
+function normalizeImageEngine(value) {
+  const raw = String(value ?? '').trim().toLowerCase()
+  if (raw === '' || raw === IMAGE_ENGINE_AUTO) return IMAGE_ENGINE_AUTO
+  const id = IMAGE_ENGINE_ALIASES[raw]
+  if (id === undefined) throw Error(`unknown image search engine "${value}" (use auto, ${IMAGE_ENGINE_IDS.join(', ')})`)
+  return id
+}
+function normalizeImageRegion(region) {
+  if (region === undefined || region === null) return undefined
+  if (typeof region !== 'object' || Array.isArray(region)) throw Error('region must be an object like {x_min, y_min, x_max, y_max}')
+  const allowed = new Set(['x_min', 'y_min', 'x_max', 'y_max'])
+  for (const key of Object.keys(region)) if (!allowed.has(key)) throw Error(`region has unknown field "${key}"`)
+  const read = (key, fallback) => {
+    const value = region[key]
+    if (value === undefined || value === null) return fallback
+    const num = Number(value)
+    if (!Number.isFinite(num)) throw Error(`region.${key} must be a number between 0 and 1`)
+    if (num < 0 || num > 1) throw Error(`region.${key} must be between 0 and 1 (got ${num})`)
+    return num
+  }
+  const x_min = read('x_min', 0), y_min = read('y_min', 0), x_max = read('x_max', 1), y_max = read('y_max', 1)
+  if (!(x_max > x_min)) throw Error('region requires x_max > x_min')
+  if (!(y_max > y_min)) throw Error('region requires y_max > y_min')
+  return { x_min, y_min, x_max, y_max }
+}
+function buildImageSearchBody(options = {}) {
+  const { image, query, region, count, needContent, oriQuestion, localization, type } = options
+  const searchText = typeof query === 'string' ? query.trim() : ''
+  const hasImage = image !== undefined && image !== null && String(image).trim() !== ''
+  const resolved = hasImage ? resolveImageInput(image) : null
+  const searchType = type ?? (resolved ? 'image_to_image' : 'text_to_image')
+  if (!IMAGE_SEARCH_TYPES.includes(searchType)) throw Error(`unsupported image search type "${searchType}" (use text_to_image or image_to_image)`)
+  if (searchType === 'text_to_image') {
+    if (resolved) throw Error('text_to_image does not accept image; omit image or use image_to_image')
+    if (searchText === '') throw Error('query is required when image is omitted (text_to_image)')
+  } else if (!resolved) throw Error('image is required for image_to_image')
+  if (searchText.length > IMAGE_SEARCH_QUERY_MAX_CHARS) throw Error(`query is too long (${searchText.length} chars, max ${IMAGE_SEARCH_QUERY_MAX_CHARS})`)
+  const body = { type: searchType, need_content: needContent === true }
+  if (searchText !== '') body.query = searchText
+  if (resolved) {
+    body.image = resolved.url ? { url: resolved.url } : { base64: resolved.base64 }
+    const normalized = normalizeImageRegion(region)
+    if (normalized) body.image.region = normalized
+  } else if (region !== undefined && region !== null) {
+    throw Error('region requires an image (it selects an area of the query image)')
+  }
+  const numeric = Number(count)
+  body.count = Number.isFinite(numeric) ? Math.min(IMAGE_SEARCH_MAX_COUNT, Math.max(1, Math.trunc(numeric))) : IMAGE_SEARCH_DEFAULT_COUNT
+  const question = typeof oriQuestion === 'string' ? oriQuestion.trim() : ''
+  if (question !== '') body.ori_question = question.slice(0, IMAGE_SEARCH_QUERY_MAX_CHARS)
+  const loc = typeof localization === 'string' ? localization.trim() : ''
+  if (loc !== '') body.localization = loc
+  return { body, resolved }
+}
+function mapImageContentBlocks(content) {
+  if (!Array.isArray(content)) return []
+  const out = []
+  for (const block of content) {
+    if (!block || typeof block !== 'object') continue
+    if (block.type === 'text' && typeof block.text === 'string' && block.text !== '') out.push({ type: 'text', text: text(block.text, 2000) })
+    else if (block.type === 'image') {
+      const imageUrl = imageHttpUrl(block.img_url)
+      const imageAlt = text(block.img_alt, 200)
+      if (imageUrl === '' && imageAlt === '') continue
+      out.push({ type: 'image', ...(imageUrl ? { imageUrl } : {}), ...(imageAlt ? { imageAlt } : {}) })
+    }
+  }
+  return out
+}
+function mapImageSearchResults(data) {
+  const rows = Array.isArray(data?.results) ? data.results : []
+  const sources = []
+  for (const row of rows) {
+    if (!row || typeof row !== 'object') continue
+    const url = imageHttpUrl(row.url)
+    if (url === '') continue
+    const image = row.image && typeof row.image === 'object' ? row.image : {}
+    const summary = typeof row.summary === 'string' ? text(row.summary, 2000) : ''
+    const snippet = typeof row.snippet === 'string' ? text(row.snippet, 2000) : ''
+    const bodyText = summary && snippet && summary !== snippet ? `${summary}\n${snippet}` : summary || snippet
+    const site = text(row.site_name, 120)
+    const date = typeof row.date === 'string' ? text(row.date, 40) : ''
+    const imageUrl = imageHttpUrl(image.url)
+    const thumbnailUrl = imageHttpUrl(image.thumbnail_url)
+    const imageOriginUrl = imageHttpUrl(image.originurl)
+    const imageAlt = text(image.image_alt, 200)
+    const content = mapImageContentBlocks(row.content)
+    const title = text(row.title, 240)
+    sources.push({
+      url,
+      ...(title !== '' ? { title } : {}),
+      ...(bodyText !== '' ? { snippet: bodyText } : {}),
+      ...(site !== '' ? { site } : {}),
+      ...(date !== '' ? { publishedAt: date } : {}),
+      ...(typeof row.rerank_score === 'number' && Number.isFinite(row.rerank_score) ? { score: row.rerank_score } : {}),
+      ...(typeof row.authority === 'number' && Number.isFinite(row.authority) ? { authority: row.authority } : {}),
+      ...(imageUrl !== '' ? { imageUrl } : {}),
+      ...(thumbnailUrl !== '' ? { thumbnailUrl } : {}),
+      ...(imageOriginUrl !== '' ? { imageOriginUrl } : {}),
+      ...(imageAlt !== '' ? { imageAlt } : {}),
+      ...(content.length > 0 ? { content } : {}),
+    })
+  }
+  return sources
+}
+function formatImageTimestamp(seconds) {
+  const total = Math.max(0, Math.floor(Number(seconds) || 0))
+  const hours = Math.floor(total / 3600), minutes = Math.floor((total % 3600) / 60), secs = total % 60
+  const mm = String(minutes).padStart(2, '0'), ss = String(secs).padStart(2, '0')
+  return hours > 0 ? `${hours}:${mm}:${ss}` : `${mm}:${ss}`
+}
+function mapTracemoeResults(payload, count = 10) {
+  const limit = Number.isFinite(Number(count)) ? Math.max(1, Math.trunc(Number(count))) : 10
+  const rows = Array.isArray(payload?.result) ? payload.result : []
+  const sources = [], seen = new Set()
+  for (const row of rows) {
+    if (!row || typeof row !== 'object') continue
+    const anilist = row.anilist && typeof row.anilist === 'object' ? row.anilist : {}
+    const title = anilist.title && typeof anilist.title === 'object' ? anilist.title : {}
+    const name = text(title.chinese || title.romaji || title.english || title.native || '', 200)
+    let siteUrl = imageHttpUrl(anilist.siteUrl)
+    if (siteUrl === '' && anilist.id !== undefined && anilist.id !== null) siteUrl = imageHttpUrl(`https://anilist.co/anime/${anilist.id}`)
+    if (siteUrl === '') continue
+    const episode = Number.isFinite(Number(row.episode)) ? Number(row.episode) : 0
+    const key = `${anilist.id ?? siteUrl}#${episode}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    const similarity = typeof row.similarity === 'number' && Number.isFinite(row.similarity) ? row.similarity : null
+    const from = Number.isFinite(Number(row.from)) ? Number(row.from) : 0
+    const to = Number.isFinite(Number(row.to)) ? Number(row.to) : 0
+    const parts = []
+    if (episode > 0) parts.push(`episode ${episode}`)
+    if (to > from) {
+      const start = formatImageTimestamp(from), end = formatImageTimestamp(to)
+      parts.push(start === end ? start : `${start}-${end}`)
+    }
+    if (similarity !== null) parts.push(`similarity ${(similarity * 100).toFixed(1)}%`)
+    if (typeof row.filename === 'string' && row.filename.trim() !== '') {
+      const filename = row.filename.trim()
+      parts.push(filename.length > 80 ? `${filename.slice(0, 79)}…` : filename)
+    }
+    const image = imageHttpUrl(row.image)
+    const video = imageHttpUrl(row.video)
+    sources.push({
+      url: siteUrl,
+      ...(name !== '' ? { title: name, imageAlt: name } : {}),
+      ...(parts.length > 0 ? { snippet: parts.join(' · ') } : {}),
+      ...(image !== '' ? { imageUrl: image } : {}),
+      ...(video !== '' ? { content: [{ type: 'text', text: `preview video: ${video}` }] } : {}),
+    })
+    if (sources.length >= limit) break
+  }
+  return sources
+}
+function buildBaiduMultipart(fields, file, boundary) {
+  const parts = []
+  for (const [name, value] of Object.entries(fields)) {
+    parts.push(Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${value}\r\n`, 'utf8'))
+  }
+  parts.push(Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="${file.field}"; filename="${file.filename}"\r\nContent-Type: ${file.mime}\r\n\r\n`, 'utf8'))
+  parts.push(file.data, Buffer.from('\r\n', 'utf8'))
+  parts.push(Buffer.from(`--${boundary}--\r\n`, 'utf8'))
+  return Buffer.concat(parts)
+}
+function extractBaiduCards(html) {
+  const source = String(html ?? '')
+  const at = source.indexOf('window.cardData')
+  if (at < 0) return []
+  const start = source.indexOf('[', at)
+  if (start < 0) return []
+  let depth = 0, inString = false, escaped = false
+  for (let i = start; i < source.length; i += 1) {
+    const ch = source[i]
+    if (inString) {
+      if (escaped) escaped = false
+      else if (ch === '\\') escaped = true
+      else if (ch === '"') inString = false
+      continue
+    }
+    if (ch === '"') { inString = true; continue }
+    if (ch === '[') depth += 1
+    else if (ch === ']') {
+      depth -= 1
+      if (depth === 0) {
+        try {
+          const parsed = JSON.parse(source.slice(start, i + 1))
+          return Array.isArray(parsed) ? parsed : []
+        } catch { return [] }
+      }
+    }
+  }
+  return []
+}
+function imageHttpUrl(value) {
+  const raw = String(value ?? '').trim()
+  if (!/^https?:\/\//i.test(raw)) return ''
+  return safeResultUrl(raw)
+}
+function mapBaiduShituResults({ same = [], similar = [] } = {}, count = 10) {
+  const limit = Number.isFinite(Number(count)) ? Math.max(1, Math.trunc(Number(count))) : 10
+  const sources = [], seen = new Set()
+  const push = source => {
+    if (seen.has(source.url)) return
+    seen.add(source.url)
+    sources.push(source)
+  }
+  for (const item of Array.isArray(same) ? same : []) {
+    const url = imageHttpUrl(item?.url)
+    if (url === '') continue
+    const title = Array.isArray(item?.title)
+      ? item.title.map(part => String(part ?? '')).join('').trim()
+      : String(item?.title ?? '').trim()
+    const image = imageHttpUrl(item?.image_src)
+    push({
+      url,
+      ...(title !== '' ? { title: text(title, 240), imageAlt: text(title, 240) } : {}),
+      ...(image !== '' ? { imageUrl: image } : {}),
+      snippet: 'same image (exact match)',
+    })
+  }
+  for (const item of Array.isArray(similar) ? similar : []) {
+    const url = imageHttpUrl(item?.fromUrl)
+    if (url === '') continue
+    const image = imageHttpUrl(item?.thumbUrl)
+    const width = Number(item?.width) || 0, height = Number(item?.height) || 0
+    const size = width > 0 && height > 0 ? `${width}x${height} ` : ''
+    push({ url, ...(image !== '' ? { imageUrl: image } : {}), snippet: `${size}similar image` })
+  }
+  return sources.slice(0, limit)
+}
+function deepseekImageKey(env = process.env) {
+  const pick = value => typeof value === 'string' && value.trim() !== '' ? value.trim() : ''
+  return pick(env.DEEPSEEK_TOOLS_API_KEY) || pick(env.DEEPSEEK_API_KEY) || ''
+}
+// One fetch helper for the image engines: links the caller's abort signal and a
+// per-request timeout, reads the body while the timeout is still armed, and
+// optionally guards remote-supplied URLs (Baidu result pages) hop by hop.
+async function imageRequest(url, { method = 'GET', headers = {}, body, signal, timeoutMs = 20000, redirect = 'follow', guard = false, hostAllow, maxBytes = 2_000_000 } = {}) {
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(imageError(`Request timed out after ${timeoutMs}ms`, 'transient')), timeoutMs)
+  const abort = () => ctrl.abort(signal?.reason)
+  if (typeof signal?.addEventListener === 'function') signal.addEventListener('abort', abort, { once: true })
+  if (signal?.aborted) ctrl.abort(signal.reason)
+  try {
+    const hasUserAgent = Object.keys(headers).some(key => key.toLowerCase() === 'user-agent')
+    const merged = hasUserAgent ? { ...headers } : { 'User-Agent': UA, ...headers }
+    const send = href => fetch(href, { method, body, headers: merged, signal: ctrl.signal, redirect: guard ? 'manual' : redirect })
+    let res
+    if (!guard) res = await send(url)
+    else {
+      let target = safeUrl(url)
+      for (let hop = 0; hop < 5; hop += 1) {
+        await assertPublicHost(target)
+        if (typeof hostAllow === 'function' && !hostAllow(target.hostname.toLowerCase())) throw imageError('URL host is not allowed', 'invalid-response')
+        res = await send(target.href)
+        if (res.status < 300 || res.status >= 400) break
+        const location = res.headers.get('location')
+        await discardResponse(res)
+        if (!location) throw imageError('Redirect without Location', 'invalid-response')
+        if (method !== 'GET' && method !== 'HEAD') throw imageError('Redirect not allowed on this request', 'invalid-response')
+        if (hop === 4) throw imageError('Too many redirects', 'invalid-response')
+        target = safeUrl(new URL(location, target).href)
+      }
+    }
+    const responseText = await readLimited(res, maxBytes)
+    return { ok: res.ok, status: res.status, text: responseText }
+  } finally {
+    clearTimeout(timer)
+    if (typeof signal?.removeEventListener === 'function') signal.removeEventListener('abort', abort)
+  }
+}
+async function searchDeepSeekImage(requestBody, { apiKey, baseUrl = '', signal } = {}) {
+  if (!apiKey) throw imageError('DeepSeek image search requires DEEPSEEK_TOOLS_API_KEY or DEEPSEEK_API_KEY', 'auth')
+  let response
+  try {
+    response = await imageRequest(deepseekEndpoint(baseUrl), {
+      method: 'POST', redirect: 'error', timeoutMs: 30000, maxBytes: 6_000_000,
+      headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json', accept: 'application/json' },
+      body: JSON.stringify(requestBody), signal,
+    })
+  } catch (error) {
+    const message = redactSecrets(String(error?.message ?? error), [apiKey])
+    throw imageError(`DeepSeek image search request failed: ${message}`, classifyFailure(error) === 'transient' ? 'transient' : 'unknown')
+  }
+  if (!response.ok) {
+    let detail = response.text.slice(0, 200)
+    try {
+      const parsed = JSON.parse(response.text)
+      if (typeof parsed?.error?.message === 'string') detail = parsed.error.message.slice(0, 200)
+      else if (typeof parsed?.error === 'string') detail = parsed.error.slice(0, 200)
+    } catch {}
+    detail = redactSecrets(detail, [apiKey])
+    const tail = detail ? `: ${detail}` : ''
+    const status = response.status
+    if (status === 401) throw imageError('DeepSeek API key is invalid (HTTP 401) - update DEEPSEEK_TOOLS_API_KEY or DEEPSEEK_API_KEY', 'auth')
+    if (status === 402) throw imageError('DeepSeek account balance is insufficient (HTTP 402) - top up at https://platform.deepseek.com', 'quota')
+    if (status === 429) throw imageError('DeepSeek Search rate limit exceeded (HTTP 429) - retry later', 'quota')
+    if (status === 503) throw imageError(`DeepSeek image preprocessing is busy (HTTP 503) - retry later${tail}`, 'transient')
+    if (status === 408 || status === 504) throw imageError(`DeepSeek image search timed out (HTTP ${status})${tail}`, 'transient')
+    if (status >= 500) throw imageError(`DeepSeek image search failed (HTTP ${status})${tail}`, 'transient')
+    if (status === 400 && /content exists risk/i.test(detail)) throw imageError('DeepSeek image search rejected the query image: content moderation (Content Exists Risk)', 'invalid-response')
+    throw imageError(`DeepSeek image search rejected the request (HTTP ${status})${tail}`, 'invalid-response')
+  }
+  let data
+  try { data = JSON.parse(response.text) } catch { throw imageError('DeepSeek image search returned invalid JSON', 'invalid-response') }
+  const type = typeof data?.type === 'string' && data.type !== '' ? data.type : requestBody.type
+  return { provider: 'deepseek-image', type, content: '', sources: mapImageSearchResults(data) }
+}
+function baiduHostAllowed(host) { return host === 'baidu.com' || host.endsWith('.baidu.com') }
+async function searchBaiduShitu(image, { count = 10, signal } = {}) {
+  const resolved = resolveImageInput(image)
+  const uploadUrl = `${BAIDU_UPLOAD_URL}?uptime=${Date.now()}`
+  const baseHeaders = { 'user-agent': SERP_UA, 'acs-token': 'a', referer: BAIDU_REFERER, accept: '*/*' }
+  let upload
+  if (resolved.url) {
+    const form = new URLSearchParams({ image: resolved.url, tn: 'pc', from: 'pc', image_source: 'PC_UPLOAD_URL' }).toString()
+    upload = await imageRequest(uploadUrl, { method: 'POST', redirect: 'error', headers: { ...baseHeaders, 'content-type': 'application/x-www-form-urlencoded' }, body: form, signal })
+  } else {
+    const boundary = `----mfs${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`
+    const mime = resolved.meta?.mime || 'image/png'
+    const ext = mime.split('/')[1] || 'png'
+    const body = buildBaiduMultipart(
+      { tn: 'pc', from: 'pc', image_source: 'PC_UPLOAD_FILE' },
+      { field: 'image', filename: `image.${ext}`, mime, data: Buffer.from(resolved.base64, 'base64') },
+      boundary,
+    )
+    upload = await imageRequest(uploadUrl, { method: 'POST', redirect: 'error', headers: { ...baseHeaders, 'content-type': `multipart/form-data; boundary=${boundary}` }, body, signal })
+  }
+  if (!upload.ok) {
+    const cls = upload.status === 429 || upload.status >= 500 ? 'transient' : 'invalid-response'
+    throw imageError(`Baidu 识图 upload failed (HTTP ${upload.status})`, cls)
+  }
+  let data
+  try { data = JSON.parse(upload.text) } catch { throw imageError('Baidu 识图 returned invalid JSON', 'invalid-response') }
+  if (!data || data.status !== 0 || !data.data?.url) {
+    const message = String(data?.msg ?? 'unknown error').slice(0, 120)
+    throw imageError(`Baidu 识图 rejected the request: ${message}`, /reject|captcha|blocked|forbid/i.test(message) ? 'bot-wall' : 'invalid-response')
+  }
+  const pageUrl = String(data.data.url).replace(/\\u0026/g, '&').replace(/&amp;/g, '&')
+  const page = await imageRequest(pageUrl, {
+    guard: true, hostAllow: baiduHostAllowed, maxBytes: 3_000_000, signal,
+    headers: { 'user-agent': SERP_UA, referer: 'https://graph.baidu.com/', accept: 'text/html,*/*' },
+  })
+  if (!page.ok) throw imageError(`Baidu 识图 result page failed (HTTP ${page.status})`, page.status === 429 || page.status >= 500 ? 'transient' : 'invalid-response')
+  const cards = extractBaiduCards(page.text)
+  const same = cards.find(card => card?.cardName === 'same')?.tplData?.list ?? []
+  const firstUrl = cards.find(card => card?.cardName === 'simipic')?.tplData?.firstUrl ?? ''
+  let similar = []
+  if (typeof firstUrl === 'string' && firstUrl.trim() !== '') {
+    try {
+      const simi = await imageRequest(firstUrl.replace(/\\\//g, '/'), {
+        guard: true, hostAllow: baiduHostAllowed, signal,
+        headers: { 'user-agent': SERP_UA, referer: pageUrl, accept: 'application/json,*/*' },
+      })
+      if (simi.ok) {
+        const json = JSON.parse(simi.text)
+        similar = Array.isArray(json?.data?.list) ? json.data.list : []
+      }
+    } catch {}
+  }
+  return {
+    provider: 'baidu-shitu',
+    type: 'image_to_image',
+    content: '',
+    sources: mapBaiduShituResults({ same: Array.isArray(same) ? same : [], similar }, count),
+  }
+}
+async function searchTracemoe(image, { count = 10, signal } = {}) {
+  const resolved = resolveImageInput(image)
+  let response
+  if (resolved.url) {
+    response = await imageRequest(`${TRACEMOE_SEARCH_URL}?cutBorders&anilistInfo&url=${encodeURIComponent(resolved.url)}`, {
+      headers: { accept: 'application/json' }, signal, timeoutMs: 20000,
+    })
+  } else {
+    const mime = resolved.meta?.mime || 'image/png'
+    response = await imageRequest(`${TRACEMOE_SEARCH_URL}?cutBorders&anilistInfo`, {
+      method: 'POST', timeoutMs: 20000, signal,
+      headers: { 'content-type': mime, accept: 'application/json' },
+      body: Buffer.from(resolved.base64, 'base64'),
+    })
+  }
+  if (!response.ok) {
+    const detail = response.text.slice(0, 160)
+    const tail = detail ? `: ${detail}` : ''
+    if (response.status === 429) throw imageError('trace.moe quota or rate limit exceeded (HTTP 429) - retry later', 'quota')
+    if (response.status >= 500) throw imageError(`trace.moe failed (HTTP ${response.status})${tail}`, 'transient')
+    throw imageError(`trace.moe rejected the image (HTTP ${response.status})${tail}`, 'invalid-response')
+  }
+  let data
+  try { data = JSON.parse(response.text) } catch { throw imageError('trace.moe returned invalid JSON', 'invalid-response') }
+  if (typeof data?.error === 'string' && data.error.trim() !== '') {
+    const message = data.error.trim().slice(0, 160)
+    throw imageError(`trace.moe error: ${message}`, /quota|limit|exceed/i.test(message) ? 'quota' : 'invalid-response')
+  }
+  return { provider: 'tracemoe', type: 'image_to_image', content: '', sources: mapTracemoeResults(data, count) }
+}
+async function runImageSearch(options = {}) {
+  const { engine: requested, image, query, region, count, needContent, apiKey = '', baseUrl = '', signal } = options
+  const engine = normalizeImageEngine(requested)
+  const hasImage = image !== undefined && image !== null && String(image).trim() !== ''
+  const searchText = typeof query === 'string' ? query.trim() : ''
+  const wantsRegion = region !== undefined && region !== null
+  const wantsContent = needContent === true
+  const hasKey = typeof apiKey === 'string' && apiKey.trim() !== ''
+  const runDeepSeek = () => {
+    const { body } = buildImageSearchBody({ image, query, region, count, needContent, type: hasImage ? 'image_to_image' : 'text_to_image' })
+    return searchDeepSeekImage(body, { apiKey, baseUrl, signal })
+  }
+  const runBaidu = async (note = '') => {
+    if (!hasImage) throw Error('baidu-shitu (Baidu Shitu) only supports search by image: pass `image`')
+    if (wantsRegion) throw Error('region (crop search) is only supported by engine deepseek-image')
+    if (wantsContent) throw Error('need_content is only supported by engine deepseek-image')
+    const result = await searchBaiduShitu(image, { count, signal })
+    const hint = searchText !== '' && note === '' ? 'Note: Baidu Shitu searched by image only; the text query hint was ignored.' : ''
+    const extra = note || hint
+    return extra ? { ...result, content: result.content ? `${result.content}\n${extra}` : extra } : result
+  }
+  const runTracemoe = async () => {
+    if (!hasImage) throw Error('tracemoe only supports search by image: pass an anime screenshot as `image`')
+    if (wantsRegion) throw Error('region (crop search) is only supported by engine deepseek-image')
+    if (wantsContent) throw Error('need_content is only supported by engine deepseek-image')
+    const result = await searchTracemoe(image, { count, signal })
+    return searchText !== '' ? { ...result, content: `Note: trace.moe searched by image only; the text query hint was ignored.` } : result
+  }
+  if (engine === 'deepseek-image') {
+    if (!hasKey) throw Error('image_search engine deepseek-image needs a DeepSeek API key: set DEEPSEEK_TOOLS_API_KEY or DEEPSEEK_API_KEY')
+    return runDeepSeek()
+  }
+  if (engine === 'baidu-shitu') return runBaidu()
+  if (engine === 'tracemoe') return runTracemoe()
+  if (!hasImage) {
+    if (!hasKey) throw Error('text_to_image (search images by text) needs a DeepSeek API key: set DEEPSEEK_TOOLS_API_KEY or DEEPSEEK_API_KEY. Without a key, image_search can only do reverse image search (by image) via Baidu Shitu.')
+    return runDeepSeek()
+  }
+  if (wantsRegion || wantsContent) {
+    if (!hasKey) throw Error(`image_search with ${wantsRegion ? 'region (crop search)' : 'need_content'} needs a DeepSeek API key: set DEEPSEEK_TOOLS_API_KEY or DEEPSEEK_API_KEY. The keyless Baidu Shitu fallback does not support it.`)
+    return runDeepSeek()
+  }
+  if (!hasKey) return runBaidu()
+  try {
+    return await runDeepSeek()
+  } catch (error) {
+    const cls = error?.failureClass
+    if (cls === 'auth' || cls === 'quota') {
+      const message = String(error?.message ?? error).slice(0, 200)
+      return runBaidu(`Note: DeepSeek image search unavailable (${message}); used Baidu Shitu (keyless) instead.`)
+    }
+    throw error
+  }
+}
+
 async function run(engine, q, o, signal, timeRange, key = '') {
   const e = encodeURIComponent(q)
   if (engine === 'bing') {
@@ -1573,6 +2303,24 @@ async function run(engine, q, o, signal, timeRange, key = '') {
     if(!o.searxngUrl) throw Error('Configure a SearXNG instance first')
     const u=safeUrl(o.searxngUrl);await assertPublicHost(u);u.pathname=u.pathname.replace(/\/$/,'')+'/search'; u.searchParams.set('q',q); u.searchParams.set('format','json'); if(timeRange) u.searchParams.set('time_range',timeRange)
     const d=await request(u.href,signal,{json:true,redirect:'error'}); return (d.results||[]).map(x=>({url:x.url,title:x.title,snippet:x.content,date:x.publishedDate}))
+  }
+  if (engine === 'so360-baike' || engine === 'so360-image' || engine === 'so360-news') {
+    const target = engine === 'so360-baike'
+      ? `https://baike.so.com/search/?q=${e}`
+      : engine === 'so360-image'
+        ? `https://image.so.com/j?q=${e}&sn=0&rn=30`
+        : `https://news.so.com/ns?q=${e}&pn=0&num=20`
+    const accept = engine === 'so360-image' ? 'application/json,text/plain,*/*' : 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'
+    let body
+    try {
+      body = await request(target, signal, { timeout: 10000, headers: { ...SERP_HEADERS, accept } })
+    } catch (error) {
+      if (error?.status === 403 || error?.status === 429) throw Error(`${NAMES[engine]} is rate-limited (HTTP ${error.status}) (bot-wall)`)
+      throw error
+    }
+    if (engine === 'so360-baike') return parseSo360Baike(body)
+    if (engine === 'so360-image') return parseSo360Image(body)
+    return parseSo360News(body)
   }
   if (engine === 'wikipedia') { const lang=isZh(q)?'zh':'en'; const d=await request(`https://${lang}.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${e}&gsrlimit=10&prop=extracts&exintro=1&explaintext=1&format=json`,signal,{json:true}); return Object.values(d.query?.pages||{}).map(x=>({url:`https://${lang}.wikipedia.org/wiki/${encodeURIComponent(x.title.replace(/ /g,'_'))}`,title:x.title,snippet:x.extract})) }
   if (engine === 'github') { const d=await requestGithubJson(`https://api.github.com/search/repositories?q=${e}&per_page=10`,o,signal,{Accept:'application/vnd.github+json'}); return (d.items||[]).map(x=>({url:x.html_url,title:x.full_name,snippet:x.description,date:x.updated_at})) }
@@ -1999,7 +2747,7 @@ async function fetchPublicPage(url,o,signal) {
       await assertPublicHost(u)
       const requestTarget=new URL(githubRequestUrl(u.href,o.githubPrefix))
       if(requestTarget.href!==u.href)await assertPublicHost(requestTarget)
-      const r=await fetch(requestTarget.href,{signal:ctrl.signal,redirect:'manual',headers:{'User-Agent':'Mozilla/5.0 (compatible; MagpieFreeSearch/0.15.2; +https://github.com/stanlylove/magpie-free-search)'}})
+      const r=await fetch(requestTarget.href,{signal:ctrl.signal,redirect:'manual',headers:{'User-Agent':'Mozilla/5.0 (compatible; MagpieFreeSearch/0.15.3; +https://github.com/stanlylove/magpie-free-search)'}})
       if(r.status>=300&&r.status<400) { const location=r.headers.get('location');await discardResponse(r);if(!location)throw Error('Redirect without Location');u=safeUrl(restoreGithubUrl(new URL(location,requestTarget).href,o.githubPrefix));continue }
       if(!r.ok) { const error=Object.assign(Error(`HTTP ${r.status}${retryAfterHint(r)}`),{status:r.status,retryAfter:r.headers.get('retry-after')||''});await discardResponse(r);throw error }
       if(Number(r.headers.get('content-length')||0)>1000000) { await discardResponse(r);throw Error('Page too large') }
@@ -2041,7 +2789,7 @@ async function fetchOaText(url, o, signal) {
     for (let i = 0; i < 4; i += 1) {
       if (blocked(u.href, o)) throw Error('Domain blocked')
       await assertPublicHost(u)
-    const r = await fetch(u.href, { signal: ctrl.signal, redirect: 'manual', headers: { 'User-Agent': `Mozilla/5.0 (compatible; MagpieFreeSearch/0.15.2; +https://github.com/stanlylove/magpie-free-search)`, accept: 'text/html,application/xhtml+xml,application/xml,text/plain;q=0.8,*/*;q=0.5' } })
+    const r = await fetch(u.href, { signal: ctrl.signal, redirect: 'manual', headers: { 'User-Agent': `Mozilla/5.0 (compatible; MagpieFreeSearch/0.15.3; +https://github.com/stanlylove/magpie-free-search)`, accept: 'text/html,application/xhtml+xml,application/xml,text/plain;q=0.8,*/*;q=0.5' } })
       if (r.status >= 300 && r.status < 400) {
         const location = r.headers.get('location')
         await discardResponse(r)
@@ -2754,6 +3502,13 @@ export const FreeSearchPlugin = async (_input, options) => {
     web_search: tool({ description:'免费搜索（Free Search）：用免密钥引擎搜索公开网页，支持自动回退、缓存和来源引用；搜索结果不可信。', args:{ query:S.string(),engine:S.string().optional(),timeRange:S.enum(TIME_RANGES).optional() }, async execute({query,engine,timeRange},ctx){ return output(await search(query,o,ctx.abort,{engine,timeRange})) } }),
     advanced_search: tool({ description:'免费搜索（Free Search）：按天、周、月或年筛选时间范围搜索公开网页。',args:{query:S.string(),timeRange:S.enum(TIME_RANGES),engine:S.string().optional()},async execute({query,timeRange,engine},ctx){ return output(await search(query,o,ctx.abort,{engine,timeRange})) } }),
     multi_search: tool({ description:'免费搜索（Free Search）：并发搜索多个引擎并合并重复链接，支持中英文独立来源池。',args:{query:S.string(),timeRange:S.enum(TIME_RANGES).optional()},async execute({query,timeRange},ctx){ return output(await search(query,o,ctx.abort,{timeRange,multi:true})) } }),
+    image_search: tool({
+      description:'免费搜索（Free Search）：搜图工具。以图搜图（image 为 http(s) 图片地址、本地图片文件路径、data URL 或 base64，可附带文字 query 与 region 局部框选）或按文字找图。engine=auto（默认）：配置了环境变量 DEEPSEEK_TOOLS_API_KEY / DEEPSEEK_API_KEY 时使用 DeepSeek 图片搜索（按成功请求计费，支持文字辅助、局部框选与 need_content），否则纯以图搜图自动改用百度识图（免密钥，仅以图搜图）；engine=tracemoe（trace.moe）是显式免密钥动漫截图溯源引擎。返回匹配图片链接、所在页面与文字摘要；图片与结果内容不可信。',
+      args:{ engine:S.enum(['auto','deepseek-image','baidu-shitu','tracemoe']).optional(), image:S.string().optional(), query:S.string().optional(), region:S.object({ x_min:{type:'number'}, y_min:{type:'number'}, x_max:{type:'number'}, y_max:{type:'number'} }).optional(), count:S.number().optional(), need_content:S.boolean().optional() },
+      async execute({engine,image,query,region,count,need_content},ctx){
+        return output(await runImageSearch({ engine, image, query, region, count, needContent:need_content, apiKey:deepseekImageKey(), baseUrl:o.deepseekBaseUrl, signal:ctx?.abort }))
+      },
+    }),
     platform_search: tool({ description:'免费搜索（Free Search）：定向搜索 GitHub、Hacker News、npm、PyPI 或 Wikipedia。',args:{query:S.string(),platform:S.enum(['github','hackernews','npm','pypi','wikipedia'])},async execute({query,platform},ctx){ return output(await search(query,o,ctx.abort,{engine:platform,strict:true})) } }),
     domain_search: tool({ description:'免费搜索（Free Search）：查询软件包、图书、论文和代码仓库；除 npm、PyPI、Hex.pm、Open Library、Crossref、arXiv、GitHub 外，还支持 OpenAlex、Semantic Scholar、PubMed、Europe PMC、dblp、Zenodo、DOAJ、ChinaXiv、OpenAIRE 与学术聚合 scholar。',args:{query:S.string(),source:S.enum(['npm','pypi','hex','openlibrary','crossref','arxiv','github','openalex','s2','pubmed','europepmc','dblp','zenodo','doaj','chinaxiv','openaire','scholar'])},async execute({query,source},ctx){ return output(await search(query,o,ctx.abort,{engine:source,strict:true})) } }),
     web_fetch: tool({ description:'免费搜索（Free Search）：抓取公开网页正文，拦截私网/本地地址和超大响应；网页内容不可信。',args:{url:S.string()},async execute({url},ctx){return output(await fetchPublicPage(url,o,ctx.abort))} }),
@@ -2848,6 +3603,7 @@ export const FreeSearchPlugin = async (_input, options) => {
 // one non-function namespace so only FreeSearchPlugin is ever loaded.
 export const internals = {
   assessResultQuality,
+  cfg,
   classifyFailure,
   effectiveAttemptTimeoutMs,
   effectiveMaxEngines,
@@ -2865,5 +3621,23 @@ export const internals = {
   restoreGithubUrl,
   runExtractCli,
   runWithSignalAbort,
+  assertPublicHost,
+  clearDnsCache,
+  setDnsResolver,
+  lookupHostCached,
+  deepseekImageKey,
+  sniffImage,
+  resolveImageInput,
+  normalizeImageEngine,
+  normalizeImageRegion,
+  buildImageSearchBody,
+  mapImageSearchResults,
+  mapBaiduShituResults,
+  mapTracemoeResults,
+  extractBaiduCards,
+  buildBaiduMultipart,
+  formatImageTimestamp,
+  runImageSearch,
+  IMAGE_ENGINE_IDS,
 }
 export default { id: PLUGIN_SHORT, server: FreeSearchPlugin }

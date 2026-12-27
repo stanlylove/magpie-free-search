@@ -1,17 +1,18 @@
 # Magpie 免费搜索
 
-通过 Magpie 原生 `search` hook 注册 **51 个独立搜索来源**和 **1 个聚合来源**，共 **52 个搜索入口**。无需为 Agent 配置 MCP，也不会改写 Magpie 已有的搜索设置。
+通过 Magpie 原生 `search` hook 注册 **54 个独立搜索来源**和 **1 个聚合来源**，共 **55 个搜索入口**。无需为 Agent 配置 MCP，也不会改写 Magpie 已有的搜索设置。
 
-当前版本：`0.15.2`。最近同步的上游基线：[`DDDMUC/dsh-free-search`](https://github.com/DDDMUC/dsh-free-search) `1.5.2`（提交 `3ea792e`，上游仅版本号变更；功能代码已包含 `1a361da` 单引擎尝试超时修复）；完整变更见 [`CHANGELOG.md`](CHANGELOG.md)。
+当前版本：`0.15.3`。最近同步的上游基线：[`DDDMUC/dsh-free-search`](https://github.com/DDDMUC/dsh-free-search) `1.5.6`（提交 `37a793f`）；完整变更见 [`CHANGELOG.md`](CHANGELOG.md)。
 
 ## 功能概览
 
-- **开箱即用的免密钥搜索**：30 个免密钥来源，其中 20 个网页来源可参与聚合、自动回退和语言池；21 个需密钥来源作为独立搜索 API，默认关闭，缺少密钥时不会发起请求。
+- **开箱即用的免密钥搜索**：33 个免密钥来源，其中 23 个网页来源可参与聚合、自动回退和语言池（默认启用 19 个，SearXNG 与 360 三个来源为可选）；21 个需密钥来源作为独立搜索 API，默认关闭，缺少密钥时不会发起请求。
 - **搜索路由与预算**：`searchProfile` 提供 `off` / `fast` / `balanced` / `deep` 四档；`searchBudgetMs` 控制单次搜索预算，`engineTimeoutMs` 控制单引擎单次尝试超时（`0` 自动 = 总预算一半且不超过 10 秒，显式值夹在 1–60 秒）。单引擎超时按瞬态失败换下一个候选并短冷却 60 秒，不再让一个慢源吃光总预算；总预算耗尽或调用方取消仍按总超时/取消处理。
 - **结果处理**：按 URL 去重，并按可注册域名轮转，减少单一网站占满首屏；每次搜索附带 `meta` 观测信息。
 - **学术检索**：支持 OpenAlex、Semantic Scholar、PubMed、Europe PMC、dblp、Zenodo、DOAJ、ChinaXiv、OpenAIRE；`scholar` 并发聚合核心来源并按 DOI / 标题去重。
 - **学术工具**：`scholar_fulltext` 解析开放获取全文，`scholar_citations` 查询参考文献与被引论文。
-- **扩展工具**：默认关闭，可在设置页按需启用 14 个网页抓取、研究、本地文件搜索、视频、天气、学术等工具；开启 `toolbox` 后 11 个长尾工具收进单个 `extra_search`。
+- **图片搜索**：`image_search` 支持以图搜图（图片 URL、本地图片文件、data URL 或 base64，可附文字提示与 `region` 局部框选）和以文搜图；`auto` 在配置 DeepSeek 环境变量密钥时使用 DeepSeek 图片搜索，纯以图搜图可用免密钥百度识图兜底，`tracemoe` 为显式免密钥动漫截图溯源引擎。
+- **扩展工具**：默认关闭，可在设置页按需启用 15 个网页抓取、研究、图片搜索、本地文件搜索、视频、天气、学术等工具；开启 `toolbox` 后 12 个长尾工具收进单个 `extra_search`。
 - **可选增强**：结果缓存、域名黑名单、抓取正文抽取（内置 `simple` / 外部 CLI `cli`）、GitHub 前缀代理、质量门控、Bing 市场与来源专属参数。
 - **Magpie 集成**：设置只出现在 **设置 → 插件 → 免费搜索 · 搜索 API 设置**；不注册独立侧栏页面。
 
@@ -53,14 +54,14 @@ git clone https://github.com/stanlylove/magpie-free-search.git
 
 | 类别 | 来源 |
 | --- | --- |
-| 网页搜索 | Bing、DuckDuckGo HTML、DuckDuckGo Lite、SearXNG |
+| 网页搜索 | Bing、DuckDuckGo HTML、DuckDuckGo Lite、SearXNG、360 百科、360 图片、360 新闻 |
 | 可选密钥或匿名接口 | AnySearch、Tavily、Firecrawl、You.com、Exa、Parallel、Keenable |
 | 垂直搜索 | Wikipedia、GitHub、Hacker News、npm、PyPI、Hex.pm、Open Library、Crossref、arXiv |
 | 学术垂直搜索 | OpenAlex、Semantic Scholar、PubMed、Europe PMC、dblp、Zenodo、DOAJ、ChinaXiv、OpenAIRE |
 | 学术聚合 | `scholar`（OpenAlex / Crossref / arXiv / Semantic Scholar；生物医学查询追加 PubMed / Europe PMC，中文查询追加 OpenAIRE） |
 | 需密钥独立搜索 | 见下方列表 |
 
-前 20 个网页来源可参与聚合；10 个学术来源作为独立垂直搜索，不进入网页聚合池。SearXNG 默认未启用，需要提供可由宿主访问且支持 JSON 输出的实例。
+前 23 个网页来源可参与聚合；10 个学术来源作为独立垂直搜索，不进入网页聚合池。SearXNG 需要提供可由宿主访问且支持 JSON 输出的实例；SearXNG 与 360 百科 / 图片 / 新闻默认未启用，启用后才会进入聚合池与自动路由。
 
 ### 需密钥来源
 
@@ -107,7 +108,7 @@ git clone https://github.com/stanlylove/magpie-free-search.git
 | 回退与质量 | `fallbackOn`、`qualityGate` | 按额度、鉴权、反爬、超时、解析失败等类别决定是否继续回退；`qualityGate` 默认 `off`，开启后低置信结果会继续回退并保留得分最高的一份。 |
 | 引擎专属 | `searxngUrl`、`tavilyBaseUrl`、`perplexityBaseUrl`、`perplexityModel`、`deepseekBaseUrl`、`zhipuSearchEngine`、`metasoScope`、`yuanbaoMode`、`yuanbaoSite`、`deepseekSnippetMax`、`deepseekSnippetBudget` | SearXNG 实例、兼容端点、模型和来源专属参数。 |
 | 抓取代理 | `githubPrefix` | 可选 GitHub 专用 URL 前缀代理（仅接受无凭据、无查询参数的 `https://` 前缀，留空关闭）；仅作用于 GitHub 查询与 `web_fetch` / `research` 抓取，每跳仍校验公网地址。 |
-| 扩展工具 | `extraTools`、`disabledTools`、`toolbox` | 默认关闭；开启后可逐个选择要注册的工具；`toolbox` 开启时 11 个长尾工具改由 `extra_search` 统一调用。 |
+| 扩展工具 | `extraTools`、`disabledTools`、`toolbox` | 默认关闭；开启后可逐个选择要注册的工具；`toolbox` 开启时 12 个长尾工具改由 `extra_search` 统一调用。 |
 
 设置页的长来源列表顶部提供筛选框，按来源 ID 过滤，只改变显示，不改变启用状态或 Magpie 配置；按 `Esc` 或点击“清除筛选”恢复完整列表。设置页默认只保留外层滚动条，内容过高时启用内层滚动，并在到达顶部或底部后联动外层设置页。
 
@@ -124,6 +125,7 @@ git clone https://github.com/stanlylove/magpie-free-search.git
 | `domain_search` | 查询软件包、图书、论文和代码仓库 |
 | `web_fetch` | 抓取公开网页正文 |
 | `research` | 搜索并抓取最多 3 个页面，生成来源证据包 |
+| `image_search` | 以图搜图或按文字找图（DeepSeek / 百度识图 / trace.moe） |
 | `free_search_test` | 对已启用来源发起真实诊断请求 |
 | `cache_search` | 检索当前进程缓存的结果和正文 |
 | `file_search` | 只读搜索本地文本文件，支持关键词、正则与 glob |
@@ -134,11 +136,13 @@ git clone https://github.com/stanlylove/magpie-free-search.git
 
 `free_search_test` 会产生真实外部请求，可能消耗匿名配额或付费额度。
 
+`image_search` 的 DeepSeek 图片搜索密钥只从插件进程环境变量 `DEEPSEEK_TOOLS_API_KEY`（或 `DEEPSEEK_API_KEY`）读取，不写入插件设置页或 Magpie 搜索 API；按成功请求计费（以 DeepSeek 官方为准）。未设置密钥时，纯以图搜图会自动使用免密钥的百度识图；`tracemoe` 仅显式指定 `engine=tracemoe` 时调用。`baidu-shitu` 与 `tracemoe` 只支持以图搜图，`region` 与 `need_content` 仅 DeepSeek 图片搜索支持。
+
 `cache_search` 读取搜索摘要时遵循当前的「启用结果缓存」开关和缓存时长；已抓取网页正文单独保留，不受搜索缓存开关影响。
 
 ### 工具箱模式（`toolbox`）
 
-打开 `toolbox: true` 后，以下 11 个长尾工具不再各自向模型声明，而是收进单个 `extra_search({mode, args})`：
+打开 `toolbox: true` 后，以下 12 个长尾工具不再各自向模型声明，而是收进单个 `extra_search({mode, args})`：
 
 | `mode` | 对应工具 |
 | --- | --- |
@@ -146,6 +150,7 @@ git clone https://github.com/stanlylove/magpie-free-search.git
 | `video` | `video_search` |
 | `domain` | `domain_search` |
 | `multi` | `multi_search` |
+| `image` | `image_search` |
 | `research` | `research` |
 | `cache` | `cache_search` |
 | `file` | `file_search` |
@@ -176,6 +181,8 @@ git clone https://github.com/stanlylove/magpie-free-search.git
 - `githubPrefix` 仅接受无凭据、无查询参数、无片段的 `https://` 前缀，且只重写 `api.github.com`、`raw.githubusercontent.com`、`github.com` 的 `https` 地址；前缀代理主机和每一跳重定向仍校验公网地址，返回结果保留原始 GitHub URL，不会暴露代理地址。启用后代理可以看到请求 URL 与响应内容，请只在信任该代理时启用。
 - `extract: cli` 只在用户显式选择该模式并配置了 `extractCommand` 时执行外部命令：通过 `execFile` 直接启动，不经过 shell；只把 `slimHtml()` 后的 HTML 从 stdin 传入，不传 URL、Cookie 或凭据，不写临时文件；子进程只继承 `PATH`、`TEMP`/`TMP`/`TMPDIR`、`HOME`/`USERPROFILE`、`SystemRoot`/`ComSpec`/`PATHEXT`、`LANG`/`LC_ALL`/`LC_CTYPE` 等最小环境变量，看不到 API key 与代理凭据；stderr 不进入正文；超时 15 秒、stdout 上限 8MB，退出码 0 且输出去掉首尾空白后不少于 300 字符才采用，失败、超时、过短或超限都会回退内置 `simple` 抽取（再失败回退精简 HTML），默认 `off`；只对 HTML 响应且原文不少于 300 字符触发，非 HTML 响应不会调用外部程序。
 - `scholar_fulltext` 只抓取 HTML、XML 或纯文本；PDF 不解析，只返回链接。
+- `image_search` 的 `image` 支持公开 http(s) 图片地址、本地图片文件路径（支持 `~`）或 base64 / data URL；本地图片只接受 JPEG / PNG / GIF / WebP、单边 10–8192 像素且不超过 32 MiB，并会读取后上传到所选服务（DeepSeek / 百度识图 / trace.moe），请勿传入敏感图片。图片 URL 拒绝带用户名密码、超长与非法协议。
+- 百度识图返回的结果页与相似图接口地址会先校验为 `baidu.com` 域下的公开 HTTP(S) 地址，再逐跳校验重定向；私网、回环、内网或非 `baidu.com` 地址一律拒绝。
 - 搜索结果 URL 只允许 `http:` / `https:`，拒绝带用户名密码、控制字符或非网页协议。
 - 除 SerpApi 按供应商要求将 `api_key` 放在查询参数外，密钥只通过请求头发送，不写入日志或缓存键；缺密钥的来源不会发送空密钥请求。
 - 搜索错误与诊断输出会对 `Bearer`、`api_key=`、`sk-` 等密钥模式及当前调用密钥做脱敏；SerpApi 的查询参数密钥不会出现在错误信息中。
@@ -183,6 +190,7 @@ git clone https://github.com/stanlylove/magpie-free-search.git
 - 不加载上游的 npm 扩展引擎机制，只运行内置来源，避免在 Magpie 进程内执行任意第三方代码。
 - Tavily、Perplexity、DeepSeek 自定义端点只校验协议、凭据和路径；HTTP 端点会明文传输密钥，只应使用可信的本机或内网网关。
 - 搜索服务、匿名接口和额度由供应商控制，可能随时变化；单次搜索预算按档位为 8–30 秒，Magpie 工具调用仍受宿主超时限制。
+- 出站抓取对 DNS 解析结果做 30 秒进程内缓存（最多 256 条）与并发 singleflight 去重，只缓存原始地址；每次请求仍重新校验私网、回环与保留地址规则。
 - Magpie 插件运行在平台 `fetch` 上，无法像 Node 原生 `lookup` 那样把 DNS 解析结果固定到连接；抓取前仍逐跳解析并拒绝私网或保留地址。
 
 ## 本地验证
@@ -193,7 +201,7 @@ node --check page/app.js
 node --test test.mjs
 ```
 
-当前 145 项离线测试全部通过。测试使用 mock `fetch`，不会消耗真实供应商额度；MCP 自检测试使用临时目录，不写真实 Magpie 配置。
+当前 152 项离线测试全部通过。测试使用 mock `fetch`，不会消耗真实供应商额度；MCP 自检测试使用临时目录，不写真实 Magpie 配置。
 
 ## 故障排查
 
@@ -213,3 +221,5 @@ node --test test.mjs
 Magpie 通过 GitHub topic `magpie-plugin` 和 `package.json` 的 `keywords` 发现插件，仓库需保留 `magpie-plugin` topic。
 
 本项目与上游仓库不是官方关联，相关问题请反馈至本仓库维护者。
+
+上游 `1.5.6` 中依赖 DSH 扩展 / 宿主桥接的能力（活动面板 payload、统一引擎注册表与 MCP 懒加载、Deep Research v2 Phase 1、本地 HTML 搜索模块、UI / 截图更新）不适用于本仓库的单文件 Magpie 适配架构，未移植；本仓库仅移植了可在 Magpie 中独立运行的功能。
