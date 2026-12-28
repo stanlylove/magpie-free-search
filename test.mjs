@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
@@ -12,6 +12,7 @@ const json = value => new Response(JSON.stringify(value), { status: 200, headers
 const npmData = { objects: [{ package: { name: 'react', version: '19.0.0', description: 'UI library', links: { npm: 'https://www.npmjs.com/package/react' } } }] }
 const originalFetch = globalThis.fetch
 const withFetch = async (mock, action) => { globalThis.fetch = mock; try { return await action() } finally { globalThis.fetch = originalFetch } }
+test.beforeEach(() => internals.resetRuntimeCaches())
 
 test('Magpie 只声明 settings 面板，不注册独立插件页面', () => {
   const p = JSON.parse(readFileSync(new URL('./package.json', import.meta.url)))
@@ -21,7 +22,7 @@ test('Magpie 只声明 settings 面板，不注册独立插件页面', () => {
   assert.match(p.magpie.summary.zh, /29/)
   assert.ok(Buffer.byteLength(p.magpie.summary.zh, 'utf8') <= 300)
   assert.ok(p.magpie.summary.en)
-  assert.equal(p.version, '0.16.0')
+  assert.equal(p.version, '0.17.0')
   assert.equal(p.magpie.panels[0].slot, 'settings')
   assert.equal(p.magpie.panels[0].file, 'page/index.html')
   assert.equal(p.magpie.page, undefined)
@@ -2470,7 +2471,12 @@ test('image_search 图片头识别、输入与 region 校验', () => {
   assert.equal(normalizeImageEngine('baidu'), 'baidu-shitu')
   assert.equal(normalizeImageEngine('trace.moe'), 'tracemoe')
   assert.equal(normalizeImageEngine('deepseek'), 'deepseek-image')
-  assert.throws(() => normalizeImageEngine('google-lens'), /unknown image search engine/)
+  assert.equal(normalizeImageEngine('google-lens'), 'google-lens')
+  assert.equal(normalizeImageEngine('lens'), 'google-lens')
+  assert.equal(normalizeImageEngine('vision'), 'google-vision')
+  assert.equal(normalizeImageEngine('sauce-nao'), 'saucenao')
+  assert.equal(normalizeImageEngine('iqdb.org'), 'iqdb')
+  assert.throws(() => normalizeImageEngine('no-such-engine'), /unknown image search engine/)
   assert.deepEqual(normalizeImageRegion({ x_min: 0.1, y_min: 0.2 }), { x_min: 0.1, y_min: 0.2, x_max: 1, y_max: 1 })
   assert.throws(() => normalizeImageRegion({ x_min: 0.9, x_max: 0.1 }), /x_max > x_min/)
   assert.throws(() => normalizeImageRegion({ bogus: 1 }), /unknown field/)
@@ -2590,7 +2596,7 @@ test('image_search 显式引擎、trace.moe 与工具/工具箱注册', async ()
   delete process.env.DEEPSEEK_API_KEY
   try {
     const { tool } = await FreeSearchPlugin({}, { enabled: ['npm'], mode: 'npm', extraTools: true })
-    assert.equal(tool.image_search.args.properties.engine.enum.join(','), 'auto,deepseek-image,baidu-shitu,tracemoe')
+    assert.equal(tool.image_search.args.properties.engine.enum.join(','), 'auto,deepseek-image,google-vision,google-lens,saucenao,iqdb,baidu-shitu,tracemoe')
     assert.equal(tool.image_search.args.properties.region.type, 'object')
     assert.deepEqual(Object.keys(tool.image_search.args.properties.region.properties).sort(), ['x_max', 'x_min', 'y_max', 'y_min'])
     assert.equal(tool.image_search.args.properties.need_content.type, 'boolean')
@@ -2823,9 +2829,30 @@ test('YouTube 平台搜索解析 ytInitialData 视频条目', async () => {
   })
 })
 
-test('X 平台搜索在缺少 Grok CLI 登录态时给出清晰错误', async () => {
-  const { tool } = await FreeSearchPlugin({}, { enabled: ['npm'], mode: 'npm', extraTools: true })
-  await assert.rejects(tool.platform_search.execute({ query: 'magpie', platform: 'x' }, context()), /Grok CLI signed in|Grok CLI \("|not found/)
+test('X 平台搜索在 Grok CLI 不可用时回退公开网页索引并标注降级', async () => {
+  const { tool } = await FreeSearchPlugin({}, { enabled: ['bing', 'npm'], mode: 'npm', extraTools: true, cache: false })
+  const saved = process.env.GROK_BIN
+  process.env.GROK_BIN = 'definitely-not-a-real-grok-binary-xyz'
+  try {
+    await withDns(publicDns, () => withFetch(async url => {
+      const u = String(url)
+      if (u.startsWith('https://www.bing.com/')) {
+        return new Response('<ul><li class="b_algo"><h2><a href="https://x.com/alice/status/1">@alice on Magpie</a></h2><p>snippet from web index</p></li></ul>', { status: 200, headers: { 'content-type': 'text/html' } })
+      }
+      throw Error(`unexpected fetch: ${u}`)
+    }, async () => {
+      const r = JSON.parse(await tool.platform_search.execute({ query: 'magpie', platform: 'x' }, context()))
+      assert.equal(r.degraded, true)
+      assert.equal(r.requestedSource, 'x')
+      assert.equal(r.actualSource, 'web')
+      assert.match(r.warning, /Grok Build was unavailable/)
+      assert.match(r.warning, /site:x\.com/)
+      assert.equal(r.results[0].url, 'https://x.com/alice/status/1')
+    }))
+  } finally {
+    if (saved === undefined) delete process.env.GROK_BIN
+    else process.env.GROK_BIN = saved
+  }
 })
 
 test('安全垂直源：NVD / OSV / CISA KEV 解析并遵守 blockedDomains', async () => {
@@ -3041,4 +3068,463 @@ test('上游已失效接口给出可操作提示：CourtListener 401 与 GDELT 4
     await assert.rejects(tool.domain_search.execute({ query: 'privacy', source: 'courtlistener' }, context()), /requires a free API token/)
     await assert.rejects(tool.domain_search.execute({ query: 'climate', source: 'gdelt' }, context()), /rate-limiting this IP/)
   })
+})
+
+// ---------- upstream 1.6.x port: image engines ----------
+test('图片引擎映射：SauceNAO 结果、配额冷却与 IQDB HTML 解析', () => {
+  const { mapSaucenaoResults, updateSaucenaoQuota, isSaucenaoCoolingDown, resetSaucenaoCooldown, saucenaoCooldownReason, parseIqdbResults, validateIqdbImage } = internals
+  resetSaucenaoCooldown()
+  const mapped = mapSaucenaoResults({
+    results: [
+      { header: { similarity: '96.5', index_name: 'Pixiv', thumbnail: 'https://img.example/t.jpg' }, data: { title: 'Blue sky', member_name: 'alice', ext_urls: ['https://www.pixiv.net/artworks/123'] } },
+      { header: { similarity: '12' }, data: { danbooru_id: 42 } },
+      { header: { similarity: '50' }, data: { ext_urls: ['javascript:alert(1)'] } },
+    ],
+  }, 10)
+  assert.equal(mapped.length, 2)
+  assert.equal(mapped[0].url, 'https://www.pixiv.net/artworks/123')
+  assert.equal(mapped[0].title, 'Blue sky')
+  assert.equal(mapped[0].score, 0.965)
+  assert.match(mapped[0].snippet, /similarity 96\.5%/)
+  assert.match(mapped[0].snippet, /by alice/)
+  assert.equal(mapped[0].thumbnailUrl, 'https://img.example/t.jpg')
+  assert.equal(mapped[1].url, 'https://danbooru.donmai.us/posts/42')
+  assert.equal(mapSaucenaoResults({ results: [{ header: {}, data: { ext_urls: ['https://a.example/1'] } }] }, 1).length, 1)
+
+  resetSaucenaoCooldown()
+  assert.equal(isSaucenaoCoolingDown(), false)
+  updateSaucenaoQuota({ short_remaining: 0 })
+  assert.equal(isSaucenaoCoolingDown(), true)
+  assert.match(saucenaoCooldownReason(), /burst limit/)
+  resetSaucenaoCooldown()
+  updateSaucenaoQuota({ long_remaining: 0 })
+  assert.match(saucenaoCooldownReason(), /daily quota/)
+  resetSaucenaoCooldown()
+
+  const html = `
+    <table><tr><th>Your image</th></tr><tr><td class="image"><a href="//danbooru.donmai.us/posts/1"><img src="//img.example/1.jpg"></a></td></tr></table>
+    <table><tr><th>Best match</th></tr><tr><td class="image"><a href="//danbooru.donmai.us/posts/1"><img src="//img.example/1.jpg" alt="[sample]"></a></td><td><span class="el">Danbooru</span><br>95.2% similarity<br>1200×800 [PNG]</td></tr></table>
+    <table><tr><th>Additional match</th></tr><tr><td class="image"><a href="https://yande.re/post/show/2"><img src="//img.example/2.jpg" alt="Yande illustration"></a></td><td><span class="el">Yande.re</span><br>88% similarity<br>800×600</td></tr></table>
+    <table><tr><th>No relevant matches</th></tr></table>`
+  const iqdb = parseIqdbResults(html, 10)
+  assert.equal(iqdb.length, 2)
+  assert.equal(iqdb[0].url, 'https://danbooru.donmai.us/posts/1')
+  assert.equal(iqdb[0].title, 'Danbooru (Best match)')
+  assert.equal(iqdb[0].score, 0.952)
+  assert.match(iqdb[0].snippet, /similarity 95\.2%/)
+  assert.equal(iqdb[1].url, 'https://yande.re/post/show/2')
+  assert.equal(iqdb[1].title, 'Yande illustration')
+  assert.equal(parseIqdbResults(html, 1).length, 1)
+  assert.throws(() => validateIqdbImage(Buffer.alloc(0)), error => error.failureClass === 'invalid-response')
+  const webp = internals.sniffImage ? null : null
+  void webp
+})
+
+test('图片引擎映射：Google Vision 与 Google Lens 结果排序及错误脱敏', () => {
+  const { mapGoogleVisionResults, mapGoogleLensResults, redactSerpapiKey } = internals
+  const vision = mapGoogleVisionResults({
+    responses: [{ webDetection: {
+      pagesWithMatchingImages: [{ url: 'https://page.example/a', pageTitle: 'Page A', fullMatchingImages: [{ url: 'https://img.example/a.png' }] }],
+      fullMatchingImages: [{ url: 'https://img.example/a.png' }],
+      partialMatchingImages: [{ url: 'https://img.example/p.png' }],
+      visuallySimilarImages: [{ url: 'https://img.example/v.png' }],
+      bestGuessLabels: [{ label: 'Mona Lisa' }],
+      webEntities: [{ description: 'Lisbon', score: 0.9 }],
+    } }],
+  }, 10)
+  assert.equal(vision.sources[0].url, 'https://page.example/a')
+  assert.equal(vision.sources[0].title, 'Page A')
+  assert.equal(vision.sources[1].snippet, 'full matching image')
+  assert.ok(vision.sources.some(source => source.url === 'https://img.example/v.png'))
+  assert.match(vision.content, /Best guess: Mona Lisa/)
+  assert.match(vision.content, /Lisbon \(0\.90\)/)
+  assert.equal(mapGoogleVisionResults({}, 10).sources.length, 0)
+
+  const lens = mapGoogleLensResults({
+    exact_matches: [{ link: 'https://shop.example/item', title: 'Item', source: 'Shop', thumbnail: 'https://img.example/t.jpg', price: { value: '$12.00' }, in_stock: true }],
+    visual_matches: [{ link: 'https://blog.example/post', title: 'Post', source: 'Blog', image: 'https://img.example/i.jpg' }],
+    related_content: [{ link: 'https://related.example/x', title: 'Related', source: 'R' }],
+    knowledge_graph: [{ title: 'Thing', subtitle: 'Category' }],
+  }, 10)
+  assert.equal(lens.sources.length, 3)
+  assert.equal(lens.sources[0].snippet, 'exact match · Shop · $12.00 · in stock')
+  assert.equal(lens.sources[1].imageUrl, 'https://img.example/i.jpg')
+  assert.match(lens.content, /Knowledge graph: Thing — Category/)
+  assert.equal(redactSerpapiKey('get https://serpapi.com/x?api_key=SECRET123&q=1', 'SECRET123'), 'get https://serpapi.com/x?api_key=***&q=1')
+})
+
+test('image_search 新引擎：SauceNAO / IQDB / Vision / Lens 的显式调用与 auto 二次元顺序', async () => {
+  const { runImageSearch, resetSaucenaoCooldown, isSaucenaoCoolingDown, saucenaoCooldownReason } = internals
+  resetSaucenaoCooldown()
+  const savedSerp = process.env.SERPAPI_API_KEY
+  delete process.env.SERPAPI_API_KEY
+  try {
+    await withDns(publicDns, async () => {
+      const png = testPng(32, 24)
+      const calls = []
+      const sauPayload = { header: { status: 0, short_remaining: 3, short_limit: 4, long_remaining: 90, long_limit: 100 }, results: [{ header: { similarity: '94.0' }, data: { title: 'Sauce', ext_urls: ['https://pixiv.example/1'] } }] }
+      const iqdbHtml = '<table><tr><th>Best match</th></tr><tr><td class="image"><a href="https://iqdb.example/r"><img src="https://img.example/i.jpg" alt="IQDB illustration"></a></td><td><span class="el">Yande.re</span><br>90% similarity<br>800×600</td></tr></table>'
+      const visionPayload = { responses: [{ webDetection: { pagesWithMatchingImages: [{ url: 'https://vision.example/page', pageTitle: 'Vision page' }] } }] }
+      const lensPayload = { exact_matches: [{ link: 'https://lens.example/item', title: 'Lens item', source: 'Shop' }] }
+      const fetchMock = async (url, init = {}) => {
+        const u = String(url)
+        calls.push({ url: u, init })
+        if (u.startsWith('https://saucenao.com/search.php')) {
+          assert.match(Object.keys(init.headers).map(k => k.toLowerCase()).join(','), /user-agent/)
+          return json(sauPayload)
+        }
+        if (u.startsWith('https://iqdb.org/')) return new Response(iqdbHtml, { status: 200, headers: { 'content-type': 'text/html' } })
+        if (u.startsWith('https://vision.googleapis.com/')) return json(visionPayload)
+        if (u.startsWith('https://serpapi.com/search.json')) {
+          const key = new URL(u).searchParams.get('api_key')
+          if (key === 'bad-key') return new Response(JSON.stringify({ error: 'bad key bad-key' }), { status: 401, headers: { 'content-type': 'application/json' } })
+          return json(lensPayload)
+        }
+        if (u === 'https://img.example/upload.png' || u === 'https://img.example/q.png') return new Response(png, { status: 200, headers: { 'content-type': 'image/png' } })
+        if (u.startsWith('https://graph.baidu.com/upload')) return json({ status: 0, msg: 'Success', data: { url: 'https://graph.baidu.com/s?sign=abc' } })
+        if (u.startsWith('https://graph.baidu.com/s?')) return new Response('<html><script>window.cardData = [];</script></html>', { status: 200, headers: { 'content-type': 'text/html' } })
+        throw Error(`unexpected fetch: ${u}`)
+      }
+      await withFetch(fetchMock, async () => {
+        const bySauce = await runImageSearch({ engine: 'saucenao', image: 'https://img.example/q.png', saucenaoApiKey: 'sauce-key' })
+        assert.equal(bySauce.provider, 'saucenao')
+        assert.equal(bySauce.sources[0].url, 'https://pixiv.example/1')
+        assert.match(bySauce.content, /short 3\/4, daily 90\/100/)
+        const byUpload = await runImageSearch({ engine: 'saucenao', image: `data:image/png;base64,${png.toString('base64')}`, saucenaoApiKey: 'sauce-key' })
+        assert.equal(byUpload.provider, 'saucenao')
+        const sauceUpload = calls.filter(call => call.url.startsWith('https://saucenao.com/search.php')).at(-1)
+        assert.equal(sauceUpload.init.method, 'POST')
+        assert.ok(!sauceUpload.url.includes('sauce-key'), 'multipart upload keeps the key out of the URL')
+        assert.match(sauceUpload.init.body.toString('utf8'), /name="api_key"/)
+
+        const byIqdb = await runImageSearch({ engine: 'iqdb', image: 'https://img.example/upload.png' })
+        assert.equal(byIqdb.provider, 'iqdb')
+        assert.equal(byIqdb.sources[0].url, 'https://iqdb.example/r')
+        const iqdbUpload = calls.find(call => call.url === 'https://iqdb.org/')
+        assert.equal(iqdbUpload.init.method, 'POST')
+        assert.match(iqdbUpload.init.headers['content-type'], /^multipart\/form-data; boundary=/)
+        const download = calls.find(call => call.url === 'https://img.example/upload.png')
+        assert.equal(download.init.redirect, 'manual', 'IQDB URL download must follow with SSRF hop checks')
+
+        const byVision = await runImageSearch({ engine: 'google-vision', image: 'https://img.example/q.png', googleVisionApiKey: 'vision-key' })
+        assert.equal(byVision.provider, 'google-vision')
+        assert.equal(byVision.sources[0].url, 'https://vision.example/page')
+        const visionCall = calls.find(call => call.url === 'https://vision.googleapis.com/v1/images:annotate')
+        assert.equal(visionCall.init.headers['x-goog-api-key'], 'vision-key')
+        assert.ok(!visionCall.url.includes('vision-key'))
+
+        const byLens = await runImageSearch({ engine: 'google-lens', image: 'https://img.example/q.png', serpapiApiKey: 'serp-key' })
+        assert.equal(byLens.provider, 'google-lens')
+        assert.equal(byLens.sources[0].url, 'https://lens.example/item')
+        await assert.rejects(runImageSearch({ engine: 'google-lens', image: `data:image/png;base64,${png.toString('base64')}`, serpapiApiKey: 'serp-key' }), /requires a public http\(s\) image URL/)
+        await assert.rejects(runImageSearch({ engine: 'google-lens', image: 'https://img.example/q.png', serpapiApiKey: 'bad-key' }), error => error.failureClass === 'auth' && !error.message.includes('bad-key'))
+        await assert.rejects(runImageSearch({ engine: 'saucenao', image: 'https://img.example/q.png' }), /requires SAUCENAO_API_KEY/)
+        await assert.rejects(runImageSearch({ engine: 'google-vision', image: 'https://img.example/q.png' }), /requires GOOGLE_VISION_API_KEY/)
+
+        const anime = await runImageSearch({ engine: 'auto', image: 'https://img.example/q.png', query: '求 二次元 插画 出处', saucenaoApiKey: 'sauce-key' })
+        assert.equal(anime.provider, 'saucenao')
+
+        resetSaucenaoCooldown()
+        calls.length = 0
+        const noKeyAnime = await runImageSearch({ engine: 'auto', image: 'https://img.example/q.png', query: 'anime illustration' })
+        assert.equal(noKeyAnime.provider, 'iqdb')
+
+        resetSaucenaoCooldown()
+        calls.length = 0
+        const general = await runImageSearch({ engine: 'auto', image: 'https://img.example/q.png', query: 'product photo', serpapiApiKey: 'serp-key' })
+        assert.equal(general.provider, 'google-lens')
+        assert.ok(calls.some(call => call.url.startsWith('https://graph.baidu.com/upload')), 'keyless Baidu Shitu is tried before escalating to Lens')
+        assert.match(general.content, /escalated to Google Lens/)
+      })
+
+      const failing = async () => new Response('{}', { status: 429, headers: { 'content-type': 'application/json' } })
+      await withFetch(failing, async () => {
+        resetSaucenaoCooldown()
+        await assert.rejects(runImageSearch({ engine: 'saucenao', image: 'https://img.example/q.png', saucenaoApiKey: 'sauce-key' }), error => error.failureClass === 'quota')
+        assert.equal(isSaucenaoCoolingDown(), true)
+        assert.match(saucenaoCooldownReason(), /HTTP 429/)
+      })
+
+      await withFetch(async url => {
+        if (String(url).startsWith('https://iqdb.org/')) return new Response('<html><title>Just a moment...</title></html>', { status: 200 })
+        throw Error(`unexpected ${url}`)
+      }, async () => {
+        await assert.rejects(runImageSearch({ engine: 'iqdb', image: `data:image/png;base64,${png.toString('base64')}` }), error => error.failureClass === 'bot-wall')
+      })
+
+      await withDns(async () => [{ address: '127.0.0.1', family: 4 }], async () => {
+        await assert.rejects(runImageSearch({ engine: 'iqdb', image: 'https://internal.example/x.png' }), /private or reserved/i)
+      })
+    })
+  } finally {
+    resetSaucenaoCooldown()
+    if (savedSerp === undefined) delete process.env.SERPAPI_API_KEY
+    else process.env.SERPAPI_API_KEY = savedSerp
+  }
+})
+
+// ---------- upstream 1.6.1 port: X / Grok ----------
+test('Grok 响应解析：占位符检测、summary/uncertainty 与 X 状态链接过滤', () => {
+  const { parseGrokResponse, isInProgressPlaceholder, xSourcesFromItems, isAnimeImageQuery } = internals
+  const parsed = parseGrokResponse(JSON.stringify({ structuredOutput: {
+    summary: 'Users report the issue',
+    items: [
+      { url: 'https://x.com/alice/status/123', title: '@alice on release', snippet: 'shipped', publishedAt: '2026-01-02T00:00:00Z' },
+      { url: 'https://example.com/not-a-status', title: 'other' },
+    ],
+    uncertainty: ['single source', '  '],
+  } }))
+  assert.equal(parsed.items.length, 2)
+  assert.equal(parsed.summary, 'Users report the issue')
+  assert.deepEqual(parsed.uncertainty, ['single source'])
+  const sources = xSourcesFromItems(parsed.items, 8)
+  assert.equal(sources.length, 1, 'status links are preferred over other URLs')
+  assert.equal(sources[0].date, '2026-01-02')
+  assert.equal(isInProgressPlaceholder({ summary: '正在搜索，请稍候' }), true)
+  assert.equal(isInProgressPlaceholder({ summary: 'final answer' }), false)
+  assert.throws(() => parseGrokResponse(JSON.stringify({ structuredOutput: { summary: 'in progress', items: [] } })), /in-progress placeholder/)
+  assert.throws(() => parseGrokResponse(''), /empty response/)
+  assert.equal(isAnimeImageQuery('pixiv 画师 原图'), true)
+  assert.equal(isAnimeImageQuery('iphone product photo'), false)
+})
+
+test('Grok CLI 每次调用使用独立临时目录，结束后回收且并发不共享 cwd', async () => {
+  const { runGrokCli } = internals
+  const stubDir = mkdtempSync(join(tmpdir(), 'mfs-grok-stub-'))
+  try {
+    const recordFile = join(stubDir, 'cwd-records.txt')
+    const script = join(stubDir, 'fake-grok.js')
+    writeFileSync(script, [
+      "const fs = require('node:fs')",
+      `fs.appendFileSync(${JSON.stringify(recordFile)}, process.cwd() + '\\n')`,
+      'setTimeout(() => { process.stdout.write(JSON.stringify({ structuredOutput: { summary: "ok", items: [{ url: "https://x.com/a/status/1", title: "t" }] } })) }, 60)',
+    ].join('\n'))
+    const resolved = { command: process.execPath, prefixArgs: [script] }
+    const first = runGrokCli(resolved, 'first')
+    const second = runGrokCli(resolved, 'second')
+    const [a, b] = await Promise.all([first, second])
+    assert.match(a, /structuredOutput/)
+    assert.match(b, /structuredOutput/)
+    const cwds = readFileSync(recordFile, 'utf8').trim().split(/\r?\n/)
+    assert.equal(cwds.length, 2)
+    assert.notEqual(cwds[0], cwds[1], '并发的两次调用不得共享同一工作目录')
+    for (const dir of cwds) {
+      assert.ok(dir.startsWith(join(tmpdir(), 'magpie-free-search-x-')), `unexpected cwd: ${dir}`)
+      assert.equal(existsSync(dir), false, `临时目录未回收: ${dir}`)
+    }
+    const leftoversBefore = readdirSync(join(tmpdir())).filter(name => name.startsWith('magpie-free-search-x-')).length
+    await assert.rejects(runGrokCli({ command: join(stubDir, 'missing-grok') }, 'missing'), /Grok Build failed/)
+    const leftoversAfter = readdirSync(join(tmpdir())).filter(name => name.startsWith('magpie-free-search-x-')).length
+    assert.equal(leftoversAfter, leftoversBefore, '失败的调用不应留下临时目录')
+  } finally { rmSync(stubDir, { recursive: true, force: true }) }
+})
+
+// ---------- upstream 1.6.3 port: engine rotation ----------
+test('planCandidates 只在等价能力层内轮换，默认关闭保持池顺序', async () => {
+  const { rotateGroup, planCandidates } = internals
+  assert.deepEqual(rotateGroup(['a', 'b', 'c'], 0), ['a', 'b', 'c'])
+  assert.deepEqual(rotateGroup(['a', 'b', 'c'], 1), ['b', 'c', 'a'])
+  assert.deepEqual(rotateGroup(['a', 'b', 'c'], 4), ['b', 'c', 'a'])
+  assert.deepEqual(rotateGroup([], 3), [])
+
+  const pool = ['bing', 'ddg', 'tavily', 'exa']
+  const isTime = engine => engine === 'tavily' || engine === 'google'
+  const isKeyless = engine => engine === 'bing' || engine === 'ddg'
+  const options = { timeRange: true, isTimeCapable: isTime, keylessFirst: true, isKeyless, rotate: true, rotationOffset: 1 }
+  const first = planCandidates(pool, options)
+  assert.deepEqual(first.ordered, ['tavily', 'ddg', 'bing', 'exa'], 'time-capable tier stays first; rotation only inside each tier')
+  assert.ok(!first.ordered.includes('google'))
+  const selected = planCandidates(pool, { ...options, maxEngines: 2 })
+  assert.deepEqual(selected.selected, selected.ordered.slice(0, 2))
+  assert.deepEqual(selected.fallbacks, selected.ordered.slice(2))
+  assert.deepEqual(planCandidates(['a', 'b', 'a', '', 'c'], { rotate: true, rotationOffset: 1 }).ordered, ['b', 'c', 'a'])
+  assert.deepEqual(planCandidates(['bing', 'ddg', 'tavily'], { timeRange: true, isTimeCapable: isTime, keylessFirst: true, isKeyless, rotate: false }).ordered, ['bing', 'ddg', 'tavily'])
+})
+
+test('engineRotation 默认关闭，开启后 auto 与 multi 在等价能力层内轮换', async () => {
+  const defaults = internals.cfg({})
+  assert.equal(defaults.engineRotation, false)
+  const html = readFileSync(new URL('./page/index.html', import.meta.url), 'utf8')
+  const js = readFileSync(new URL('./page/app.js', import.meta.url), 'utf8')
+  assert.match(html, /id="engineRotation"/)
+  assert.match(js, /engineRotation:false/)
+  assert.match(js, /engineRotation: \$?\('engineRotation'\)\.checked/)
+
+  const bingHtml = '<li class="b_algo"><h2><a href="https://example.com/r">Result</a></h2><p>snippet</p></li>'
+  const ddgHtml = '<a class="result__a" href="https://example.com/r">Result</a>'
+  const mockHtml = url => String(url).includes('bing.com') ? bingHtml : ddgHtml
+  const seen = []
+  await withFetch(async url => {
+    seen.push(String(url))
+    return new Response(mockHtml(url), { status: 200, headers: { 'content-type': 'text/html' } })
+  }, async () => {
+    const off = await FreeSearchPlugin({}, { enabled: ['bing', 'ddg'], mode: 'auto', zhPool: ['bing', 'ddg'], enPool: ['bing', 'ddg'], cache: false, extraTools: true })
+    const offResult = JSON.parse(await off.tool.web_search.execute({ query: 'rotation probe' }, context()))
+    assert.equal(offResult.mode, 'single')
+    assert.equal(offResult.engine, 'ddg', 'English auto prefers ddg by default')
+  })
+  seen.length = 0
+  await withFetch(async url => {
+    seen.push(String(url))
+    return new Response(mockHtml(url), { status: 200, headers: { 'content-type': 'text/html' } })
+  }, async () => {
+    const on = await FreeSearchPlugin({}, { enabled: ['bing', 'ddg'], mode: 'auto', zhPool: ['bing', 'ddg'], enPool: ['bing', 'ddg'], cache: false, engineRotation: true, extraTools: true })
+    const engines = []
+    for (let i = 0; i < 2; i += 1) {
+      seen.length = 0
+      const r = JSON.parse(await on.tool.web_search.execute({ query: `rotation probe ${i}` }, context()))
+      engines.push(r.engine)
+      assert.equal(r.fallback, false, `${r.engine} is the rotated head, so it must not be reported as a fallback`)
+    }
+    assert.ok(engines.includes('bing') && engines.includes('ddg'), `expected both engines across rotations, got ${engines}`)
+  })
+})
+
+// ---------- upstream 1.6.4 port: scholar phase 1 ----------
+test('scholar 三层合并：DOI、arXiv 与规范化标题，正式 venue 与状态优先', () => {
+  const { mergeScholarRows, rankScholarRows, extractCodeUrl, isPreprintVenue, scholarMeta } = internals
+  assert.equal(isPreprintVenue('arXiv'), true)
+  assert.equal(isPreprintVenue('Nature'), false)
+  assert.equal(extractCodeUrl('code at https://github.com/acme/proj.'), 'https://github.com/acme/proj')
+  assert.equal(scholarMeta({ status: 'RETRACTED', arxivId: '2401.12345v2', bibtex: '@misc{x}', codeUrl: 'https://github.com/a/b' }).status, 'retracted')
+  assert.equal(scholarMeta({ arxivId: '2401.12345v2' }).arxivId, '2401.12345')
+  assert.equal(scholarMeta({ bibtex: 'not-bibtex' }).bibtex, undefined)
+
+  const groups = [
+    { source: 'arxiv', rows: [{ url: 'https://arxiv.org/abs/2401.12345v2', title: 'Agentic Search Systems', snippet: 'abstract', authors: ['Alice Zhang'], date: '2024-01-10', arxivId: '2401.12345', status: 'preprint', pdfUrl: 'https://arxiv.org/pdf/2401.12345' }] },
+    { source: 'openalex', rows: [{ url: 'https://doi.org/10.1000/abc', title: 'Agentic Search Systems', snippet: 'longer abstract text', authors: ['Alice Zhang', 'Bob Li'], date: '2024-06-01', venue: 'NeurIPS', doi: '10.1000/abc', citations: 12, status: 'published' }] },
+    { source: 'dblp', rows: [{ url: 'https://dblp.org/rec/conf/neurips/x', title: 'Agentic Search Systems', authors: ['Alice Zhang', 'Bob Li', 'Carol Wu'], date: '2024', venue: 'NeurIPS', doi: '10.1000/abc', citations: 5, bibtex: '@inproceedings{x}' }] },
+    { source: 's2', rows: [{ url: 'https://www.semanticscholar.org/paper/1', title: 'A Different Title', doi: '10.48550/arXiv.2401.12345', year: 2024, authors: ['Alice Zhang'] }] },
+  ]
+  const merged = mergeScholarRows(groups)
+  assert.equal(merged.length, 1, 'all rows collapse into one work')
+  const row = merged[0]
+  assert.equal(row.status, 'published', 'published outranks preprint')
+  assert.equal(row.venue, 'NeurIPS')
+  assert.equal(row.arxivId, '2401.12345')
+  assert.equal(row.arxivUrl, 'https://arxiv.org/abs/2401.12345')
+  assert.equal(row.publishedUrl, 'https://doi.org/10.1000/abc')
+  assert.equal(row.bibtex, '@inproceedings{x}')
+  assert.equal(row.citations, 12)
+  assert.deepEqual(row.authors, ['Alice Zhang', 'Bob Li', 'Carol Wu'])
+  assert.deepEqual(row.seenIn.sort(), ['arxiv', 'dblp', 'openalex', 's2'])
+  const ranked = rankScholarRows(merged)
+  assert.equal(ranked[0]._ranks, undefined)
+  assert.equal(ranked[0]._venueAuth, undefined)
+
+  const retracted = mergeScholarRows([
+    { source: 'openalex', rows: [{ url: 'https://doi.org/10.1000/r', title: 'Retracted Work', doi: '10.1000/r', status: 'published' }] },
+    { source: 'crossref', rows: [{ url: 'https://doi.org/10.1000/r', title: 'Retracted Work', doi: '10.1000/r', status: 'retracted' }] },
+  ])
+  assert.equal(retracted.length, 1)
+  assert.equal(retracted[0].status, 'retracted')
+})
+
+test('scholar 元数据映射与 Crossref 状态：retracted / preprint / codeUrl', async () => {
+  const { mapOpenAlex, mapS2Paper } = internals
+  const openalex = mapOpenAlex({
+    doi: 'https://doi.org/10.1000/x', display_name: 'Work', publication_year: 2024,
+    authorships: [{ author: { display_name: 'A One' } }], cited_by_count: 7,
+    primary_location: { source: { display_name: 'Nature', type: 'journal' } },
+    abstract_inverted_index: { code: [0], at: [1], test: [2] },
+    type: 'article', is_retracted: true, ids: { arxiv: '2402.00001' },
+  })
+  assert.equal(openalex.status, 'retracted')
+  assert.equal(openalex.arxivId, '2402.00001')
+  assert.equal(openalex.arxivUrl, 'https://arxiv.org/abs/2402.00001')
+  assert.match(openalex.snippet, /code at test/)
+  const s2 = mapS2Paper({ paperId: 'p1', title: 'S2', abstract: 'see https://gitlab.com/a/b', year: 2023, externalIds: { DOI: '10.1000/y', ArXiv: '2402.00002v1' }, venue: 'arXiv', authors: [{ name: 'B Two' }] })
+  assert.equal(s2.arxivId, '2402.00002')
+  assert.equal(s2.codeUrl, 'https://gitlab.com/a/b')
+
+  const hooks = await FreeSearchPlugin({}, { enabled: ['crossref'], mode: 'crossref', extraTools: true })
+  let seenUrl = ''
+  await withFetch(async url => {
+    seenUrl = String(url)
+    if (seenUrl.includes('api.crossref.org/works?')) {
+      return json({ message: { items: [{ DOI: '10.1000/pre', title: ['Preprint work'], type: 'posted-content', publisher: 'Inst' }] } })
+    }
+    throw Error(`unexpected ${url}`)
+  }, async () => {
+    const out = JSON.parse(await hooks.tool.domain_search.execute({ query: 'preprint work', source: 'crossref' }, context()))
+    assert.match(seenUrl, /select=DOI,title,issued,author,container-title,is-referenced-by-count,type,update-to,abstract,link/)
+    assert.equal(out.results[0].status, 'preprint')
+  })
+})
+
+// ---------- upstream 1.6.7 port: evidence summary ----------
+test('evidence 摘要：域名多样性、标题聚类、日期范围与覆盖度', () => {
+  const { domainOf, summarizeEvidence, formatEvidenceSummary, appendEvidenceSummary, stripEvidenceSummary } = internals
+  assert.equal(domainOf('https://blog.example.co.uk/a'), 'example.co.uk')
+  assert.equal(domainOf('https://www.example.com/a'), 'example.com')
+  assert.equal(domainOf('http://127.0.0.1/x'), '127.0.0.1')
+  assert.equal(domainOf('not a url'), 'not a url')
+
+  const stats = summarizeEvidence({
+    query: 'example query',
+    sources: [
+      { url: 'https://www.example.com/a', title: 'Example Query Result', date: '2026-01-02' },
+      { url: 'https://example.com/a', title: 'Example Query Result' },
+      { url: 'https://news.example.com/b', title: 'Different Story', date: '2026-03-04' },
+    ],
+  })
+  assert.equal(stats.total, 3)
+  assert.equal(stats.uniqueDomains, 1)
+  assert.equal(stats.clusterCount, 2)
+  assert.equal(stats.datedCount, 2)
+  assert.equal(stats.minDate, '2026-01')
+  assert.equal(stats.maxDate, '2026-03')
+  assert.equal(stats.hasSeenIn, false)
+  const line = formatEvidenceSummary(stats)
+  assert.match(line, /^Evidence: 3 results \/ 1 domain \/ 2 clusters; 2\/3 dated \(2026-01\.\.2026-03\); coverage/)
+  assert.equal(formatEvidenceSummary({ total: 0 }), '')
+  assert.equal(appendEvidenceSummary('body', line), `body\n\n${line}`)
+  assert.equal(appendEvidenceSummary(`body\n\n${line}`, line), `body\n\n${line}`)
+  assert.equal(stripEvidenceSummary(`body\n\n${line}`), 'body')
+  const withEngines = summarizeEvidence({ sources: [{ url: 'https://a.example/x', title: 'A long title' }, { url: 'https://b.example/y', title: 'Another title', engines: ['bing', 'ddg'] }] })
+  assert.equal(withEngines.hasSeenIn, true)
+  assert.match(formatEvidenceSummary(withEngines), /seenIn = multi-engine hits/)
+})
+
+test('搜索 meta 携带 evidence 与 evidenceSummary', async () => {
+  const hooks = await FreeSearchPlugin({}, { enabled: ['bing'], mode: 'bing', cache: false, extraTools: true })
+  const html = '<ul><li class="b_algo"><h2><a href="https://example.com/a">Example</a></h2><p>snippet</p></li></ul>'
+  await withDns(publicDns, () => withFetch(async () => new Response(html, { status: 200, headers: { 'content-type': 'text/html' } }), async () => {
+    const out = JSON.parse(await hooks.tool.web_search.execute({ query: 'example' }, context()))
+    assert.equal(out.meta.evidence.total, out.results.length)
+    assert.match(out.meta.evidenceSummary, /^Evidence: /)
+  }))
+})
+
+test('简化 abort 对象（无 addEventListener）不会让搜索与抓取抛错', async () => {
+  const { tool } = await FreeSearchPlugin({}, { enabled: ['npm'], mode: 'npm', cache: false, extraTools: true })
+  const simplified = { aborted: false }
+  const page = '<html><body><article><p>' + 'readable public page body '.repeat(20) + '</p></article></body></html>'
+  await withDns(publicDns, () => withFetch(async url => String(url).includes('registry.npmjs.org')
+    ? json(npmData)
+    : new Response(page, { status: 200, headers: { 'content-type': 'text/html' } }), async () => {
+    const searched = JSON.parse(await tool.web_search.execute({ query: 'simplified signal' }, { abort: simplified }))
+    assert.equal(searched.results[0].url, 'https://www.npmjs.com/package/react')
+    const fetched = JSON.parse(await tool.web_fetch.execute({ url: 'https://93.184.216.34/simplified' }, { abort: simplified }))
+    assert.match(fetched.content, /readable public page body/)
+  }))
+})
+
+test('runExtractCli 接受简化 abort 对象并按 aborted 状态取消', async () => {
+  const ok = await runExtractCli({
+    command: process.execPath,
+    args: ['-e', 'process.stdout.write("x".repeat(400))'],
+    html: '<p>x</p>',
+    signal: { aborted: false },
+    timeoutMs: 5000,
+  })
+  assert.equal(ok.ok, true)
+  const cancelled = await runExtractCli({
+    command: process.execPath,
+    args: ['-e', 'process.stdout.write("x".repeat(400))'],
+    html: '<p>x</p>',
+    signal: { aborted: true },
+    timeoutMs: 5000,
+  })
+  assert.deepEqual(cancelled, { ok: false, reason: 'cancelled' })
 })

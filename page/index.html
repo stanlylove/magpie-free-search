@@ -105,6 +105,13 @@
             <small class="hint">默认开启。AnySearch、Tavily 等可选密钥来源先试匿名接口，失败后再用 Magpie 中配置的密钥。</small>
           </span>
         </label>
+        <label class="row switch">
+          <input id="engineRotation" type="checkbox">
+          <span class="label">
+            <strong>等价能力层内轮换引擎</strong>
+            <small class="hint">上游 1.6.3：auto 与 multi 每次请求在等价能力层内轮换起始引擎，缓解单一来源限流；不会把不支持时间筛选或需要密钥的来源提前。默认关闭以保持既有顺序。</small>
+          </span>
+        </label>
       </section>
 
       <section class="panel" aria-labelledby="result-title">

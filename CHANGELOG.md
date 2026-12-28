@@ -2,6 +2,39 @@
 
 本项目的插件版本、Git 标签和 GitHub Release 使用同一个版本号。每条记录同时标注本次同步的上游 `DDDMUC/dsh-free-search` 版本与提交，便于核对移植范围。
 
+## 0.17.0 — 2026-12-28
+
+上游基线：`DDDMUC/dsh-free-search` `1.6.7`（提交 `7f62dac`）
+
+### 新增
+
+- 图片搜索新增 4 个引擎：`google-vision`（Cloud Vision `WEB_DETECTION`，需 `GOOGLE_VISION_API_KEY`）、`google-lens`（经 SerpApi，需 `SERPAPI_API_KEY`，仅公网图片 URL）、`saucenao`（二次元 / 插画溯源，需 `SAUCENAO_API_KEY`，短配额 30 秒 / 长配额 1 小时冷却）、`iqdb`（免密钥，JPEG / PNG / GIF，≤8 MiB 且 ≤7500×7500，URL 先经 SSRF 守卫下载字节再 multipart 上传）。`IMAGE_ENGINE_IDS` 现为 7 个引擎，`normalizeImageEngine('google-lens')` 不再判为 unknown。
+- `image_search` 的 `auto` 编排按上游重写：二次元 / 插画查询走 SauceNAO → IQDB → Google Vision → DeepSeek → 百度识图 →（零结果且持有公网 URL）Google Lens；通用图走 DeepSeek → Google Vision → 百度识图 → Lens；纯文字找图、`region` 与 `need_content` 仍只走 DeepSeek；`tracemoe` 仅显式指定。新增 `buildMultipart`（保留 `buildBaiduMultipart` 兼容）、`mapSaucenaoResults`、`updateSaucenaoQuota`、`isSaucenaoCoolingDown`、`parseIqdbResults`、`searchIqdb`、`mapGoogleVisionResults`、`mapGoogleLensResults`、`redactSerpapiKey`、`isAnimeImageQuery`；`imageRequest` 支持二进制读取与逐跳 SSRF 校验。
+- X / Grok 强化：新增 `isRegularFile`、`parseCmdJsEntrypoint`、`resolveCommandEntry`、`resolveGrokCommand`（Windows `.cmd` / `.bat` shim 解析为 node 入口）、`probeGrokStatus`、`isInProgressPlaceholder`、`parseGrokResponse`、`grokItemsFromStdout`、`xSourcesFromItems`。`xSearchPrompt` 增加 `summary` / `uncertainty`；`runGrokCli` 使用解析后的 command + prefixArgs、180 秒超时、取消返回 `AbortError`。`runPlatform('x')` 成功时把 `summary` / `uncertainty` 挂在 `xMeta`；失败时 `searchVertical` 回退公共网页搜索 `site:x.com <query>`，返回 `degraded:true`、`requestedSource:'x'`、`actualSource:'web'` 与警告，保留 `{ results, cached }` 兼容。
+- `engineRotation`（默认关闭）：新增 `rotateGroup`、`planCandidates`，仅在等价能力层内轮换，保留 `timeRange` 与 `keylessFirst` 分层，不跨层提升；仅在 `engineRotation === true` 且未命中缓存时于 Auto / Multi 使用轮换游标。设置页「搜索路由」新增开关，`defaults` / `snapshot` / 渲染 / 保存均已接入，默认 `false`。
+- Scholar Phase 1：`scholarMeta` 增加并清洗 `status` / `arxivId` / `arxivUrl` / `publishedUrl` / `codeUrl` / `bibtex`；新增 `isPreprintVenue`、`extractCodeUrl`、`cleanScholarStatus`、`cleanScholarBibtex`。Crossref 增加 `type` / `update-to` / `abstract`（识别 retracted / preprint / codeUrl）；OpenAlex 增加 `type` / `is_retracted` / `ids`；S2 增加 `externalIds.ArXiv` 与 codeUrl；arXiv 解析 `<arxiv:comment>`、`status:'preprint'`、`arxivId` / `arxivUrl` 并加入 350ms `paceArxiv`；dblp 增加超时 / 202 bot challenge / 503 empty pool；S2 无密钥权重 0.45 与 4 秒超时；`SCHOLAR_WEIGHTS` 增加 `dblp:0.95`。`mergeScholarRows` 三层合并（DOI → arXiv ID 去版本 → 归一标题 + 第一作者姓氏 + 年份 ±1），venue 权威优先正式来源，合并 authors、保留 `publishedUrl` + `arxivUrl`、状态优先级 `retracted > published > preprint`、提取 `codeUrl`、BibTeX 按权威选择；`rankScholarRows` 支持 `_ranks[].weight` 覆盖并清理内部字段。
+- `scholar_fulltext` 增加 `status` / `codeUrl` / `arxivId` / `arxivUrl` 与 Crossref BibTeX（4 秒、缓存 100、失败静默）；全文目标顺序 JATS XML → arXiv HTML → ar5iv HTML → `fullText` → landing page → PDF → OA（最多 5 个），返回 `fulltextKind`（`abstract-only` / `html` / `pdf`）、`status`、`bibtex`、`codeUrl`、`arxivId`，保持 Magpie 本地「PDF 不解析」与 `fetchedUrl` 行为。
+- Evidence 摘要：新增 `multiPartSuffixes`、`domainOf`、`summarizeEvidence`、`formatEvidenceSummary`、`appendEvidenceSummary`、`stripEvidenceSummary`；`search()` 的 `meta` 新增 `evidence` 与 `evidenceSummary`（兼容 `date` 与 `publishedAt`）。
+
+### 兼容与安全
+
+- `package.json` 版本、UA、`magpie.summary`（补充 7 引擎图片搜索）、README、CHANGELOG 与测试断言同步到 `0.17.0` / 上游 `1.6.7`。
+- 设置页 `image_search` 描述更新为 7 个引擎；新增 `engineRotation` 开关默认关闭，不改变既有默认顺序。
+- IQDB 下载图片先经 SSRF 守卫逐跳校验并限制字节数；Google Lens 只发送公网图片 URL；SauceNAO 配额冷却期内不再请求；SerpApi 查询参数密钥在错误与诊断输出中脱敏。
+- 未新增运行时依赖；模块顶层仍只导出 `FreeSearchPlugin` 与 `export default { id, server }`，新增辅助函数通过非函数 `internals` 暴露。
+
+### 修复
+
+- 调用方传入简化取消对象（只有 `{ aborted, reason }`、没有 `addEventListener`）时不再抛 `TypeError: signal?.addEventListener is not a function`。新增 `onSignalAbort` / `offSignalAbort` / `combineAbortSignals` / `linkedController` / `releaseController`，统一改造 `request`、`postJson`、`requestGithubJson`、`resolveSignedLink`、`runScholar`、`requestJsonFollowingRedirects`、`postForm`、`imageRequest`、`fetchPublicPage`、`fetchOaText`、`runWithSignalAbort`、`search()` 的超时与取消监听；`runExtractCli` 在收到简化对象时改用内部 `AbortController` 转发，再交给 `execFile`。真实 `AbortSignal` 路径行为不变。
+- 新增 3 项回归测试（简化 abort 对象下的 `web_search` / `web_fetch`，`runExtractCli` 的 `{ aborted }` 取消，以及 `runGrokCli` 的独立临时目录与回收），离线测试总数 184。
+- `engineRotation` 开启时，被轮换到候选队首的引擎不再被标记为 `fallback` / `degraded`：上游轮换的是路由头本身，该引擎就是本次请求的首选引擎，不应把主动轮换报告成回退。
+- `agy` 与 X / Grok CLI 的固定工作目录（`%TEMP%/magpie-free-search-agy`、`magpie-free-search-x`）改为每次调用 `mkdtempSync` 独立目录，进程结束、出错或取消时 `rmSync` 回收；并发调用不再共享同一 cwd，也不再在临时目录残留空目录。
+
+### 未移植（DSH 专用）
+
+- DSH React 六标签设置页（含图片搜索标签）、composer 引擎切换器与 Star banner、`web_access_guard`、`turn_budget_guard` / `turn_budget_meta`、`lib/restore.js` 与 `mcp_server` 的 pre-uninstall 恢复、Deep Research v2 的 DSH 适配、活动面板与 payload 存储、统一引擎注册表与 MCP 懒加载、会话级 `sessionEnginePolicy`、浏览器 / Moli 无头抓取层、`ask_user_question` 与 `tools/post-execute` 钩子、多密钥轮换 `quotaKeyFailover`、npm 第三方扩展引擎安装器、DSH 侧栏标签 / `/free-search-engine` 命令。原因同上：依赖 DSH 的会话、工作区、凭据中心或私有 UI，Magpie 插件没有对应 API。
+- 上游 `1.3.7+` 的许可证变化只标注差异；本仓库继续使用 `MIT + No Capture License (MITNC-1.1)`。
+
 ## 0.16.0 — 2026-12-27
 
 上游基线：`DDDMUC/dsh-free-search` `1.5.6`（提交 `37a793f`）

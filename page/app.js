@@ -16,7 +16,7 @@
     ['web_search','网页搜索','自动选择来源并在失败时回退'],
     ['advanced_search','高级搜索','按天、周、月或年筛选时间范围'],
     ['multi_search','并发搜索','并发多个来源并合并重复链接'],
-    ['image_search','图片搜索','以图搜图或按文字找图；免密钥可用百度识图'],
+    ['image_search','图片搜索','7 个引擎：DeepSeek、Google Vision、Google Lens、SauceNAO、IQDB、百度识图、trace.moe'],
     ['platform_search','平台搜索','GitHub、HN、npm、PyPI、Wikipedia，以及 V2EX、Bilibili、Reddit、Stack Overflow、掘金、豆瓣、Qiita、YouTube、Vimeo、X'],
     ['domain_search','领域搜索','软件包、图书、论文、代码仓库，以及安全、金融、事实、新闻、法律等 29 个免密钥垂直源'],
     ['web_fetch','网页抓取','读取公开网页正文，拦截私网地址'],
@@ -56,6 +56,7 @@
     multiMinSources:0,
     multiMaxResults:20,
     keylessFirst:true,
+    engineRotation:false,
     searxngUrl:'',
     degoogInstances:[],
     tavilyBaseUrl:'',
@@ -137,6 +138,7 @@
     enPool: $('enPool').value,
     bingMarket: $('bingMarket').value,
     keylessFirst: $('keylessFirst').checked,
+    engineRotation: $('engineRotation').checked,
     maxResults: $('maxResults').value,
     cacheMinutes: $('cacheMinutes').value,
     cache: $('cache').checked,
@@ -238,6 +240,7 @@
       syncExtractCli()
       $('qualityGate').checked = value.qualityGate === 'on' || value.qualityGate === true
       $('keylessFirst').checked = value.keylessFirst !== false
+      $('engineRotation').checked = value.engineRotation === true
       $('extraTools').checked = value.extraTools === true
       $('toolbox').checked = value.toolbox === true
       $('engines').querySelectorAll('input').forEach(el => el.checked = (Array.isArray(value.enabled) ? value.enabled : defaults.enabled).includes(el.value))
@@ -281,6 +284,7 @@
         next.extractArgs = $('extractArgs').value.split(/\r?\n/).map(x => x.trim()).filter(Boolean)
         next.qualityGate = $('qualityGate').checked ? 'on' : 'off'
         next.keylessFirst = $('keylessFirst').checked
+        next.engineRotation = $('engineRotation').checked
         next.extraTools = $('extraTools').checked
         next.toolbox = $('toolbox').checked
         next.enabled = [...$('engines').querySelectorAll('input:checked')].map(x=>x.value)

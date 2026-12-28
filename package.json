@@ -1,6 +1,6 @@
 {
   "name": "magpie-free-search-port",
-  "version": "0.16.0",
+  "version": "0.17.0",
   "description": "Magpie 原生联网搜索插件：69 个独立引擎（40 个免密钥、29 个需密钥）与聚合搜索源，17 个可选扩展工具",
   "type": "module",
   "main": "./index.mjs",
@@ -11,7 +11,7 @@
   "magpie": {
     "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NCIgaGVpZ2h0PSI2NCIgdmlld0JveD0iMCAwIDY0IDY0IiByb2xlPSJpbWciIGFyaWEtbGFiZWw9IuWFjei0ueaQnOe0oiI+PHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTYiIGZpbGw9IiMxNjhhNWYiLz48Y2lyY2xlIGN4PSIyOSIgY3k9IjI5IiByPSIxMyIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjZmZmIiBzdHJva2Utd2lkdGg9IjUiLz48cGF0aCBkPSJtMzkgMzkgMTEgMTEiIHN0cm9rZT0iI2ZmZiIgc3Ryb2tlLXdpZHRoPSI1IiBzdHJva2UtbGluZWNhcD0icm91bmQiLz48cGF0aCBkPSJNNDQgMTJ2MTBNMzkgMTdoMTAiIHN0cm9rZT0iI2I3ZjhkNCIgc3Ryb2tlLXdpZHRoPSIzIiBzdHJva2UtbGluZWNhcD0icm91bmQiLz48L3N2Zz4=",
     "name": "免费搜索",
-    "summary": { "zh": "免费搜索：69 个搜索来源（40 免密钥、29 需密钥）、学术聚合、全文与引用、图片搜索、本地 HTML 搜索、Parallel 抓取和自动回退；17 个扩展工具默认关闭。", "en": "Free Search: 69 search sources (40 keyless, 29 keyed), scholarly search, fulltext, citations, image search, local HTML search, Parallel fetch and fallback; 17 extra tools stay off by default." },
+    "summary": { "zh": "免费搜索：69 个搜索来源（40 免密钥、29 需密钥）、学术聚合、全文与引用、7 引擎图片搜索、本地 HTML 搜索、Parallel 抓取和自动回退；17 个扩展工具默认关闭。", "en": "Free Search: 69 search sources (40 keyless, 29 keyed), scholarly search, fulltext, citations, 7-engine image search, local HTML search, Parallel fetch and fallback; 17 extra tools stay off by default." },
     "options": { "extraTools": false },
     "panels": [{ "slot": "settings", "title": "免费搜索 · 搜索 API 设置", "titles": { "zh": "免费搜索 · 搜索 API 设置", "en": "Free Search settings" }, "file": "page/index.html" }]
   }
