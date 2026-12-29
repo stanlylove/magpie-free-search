@@ -3,7 +3,7 @@
   const ids = ['bing','ddg','ddg-lite','searxng','degoog','so360','baidu-html','sogou','wechat','toutiao','so360-baike','so360-image','so360-news','wikipedia','github','hackernews','npm','pypi','hex','openlibrary','crossref','arxiv','anysearch','tavily','firecrawl','you','exa','parallel','keenable','agy']
   const optIn = ['searxng','so360-baike','so360-image','so360-news','degoog','so360','baidu-html','sogou','wechat','toutiao','agy']
   const scholar = ['openalex','s2','pubmed','europepmc','dblp','zenodo','doaj','chinaxiv','openaire','scholar']
-  const keyed = ['brave','zhipu','serpbase','serper','serply','outcrawl','specstream','tapline','searchapi','serpapi','deepseek-tools','deepseek-official','perplexity','tinyfish','jina','baidu','doubao','kimi','aliyun','metaso','yuanbao','webz','google','yandex','zhihu_global','zhihu_site','openai','gemini','claude']
+  const keyed = ['brave','zhipu','serpbase','serper','serply','outcrawl','specstream','tapline','searchapi','serpapi','deepseek-tools','deepseek-official','perplexity','tinyfish','jina','baidu','doubao','kimi','aliyun','metaso','yuanbao','webz','google','yandex','zhihu-global','zhihu-site','openai','gemini','claude']
   const failureClasses = [
     ['quota','额度/预算耗尽'],
     ['auth','鉴权失败'],

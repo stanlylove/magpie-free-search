@@ -2,6 +2,15 @@
 
 本项目的插件版本、Git 标签和 GitHub Release 使用同一个版本号。每条记录同时标注本次同步的上游 `DDDMUC/dsh-free-search` 版本与提交，便于核对移植范围。
 
+## 0.17.1 — 2026-12-29
+
+上游基线：`DDDMUC/dsh-free-search` `1.6.7`（提交 `7f62dac`）
+
+### 修复
+
+- Magpie 宿主只接受 `^[a-z0-9][a-z0-9-]{0,31}$` 的搜索来源 ID，原先带下划线的 `zhihu_global` / `zhihu_site` 会被宿主静默丢弃：插件实际注册 70 个搜索来源，宿主里只剩 68 个，两个知乎来源在 Magpie 中不可用。两个来源 ID 改名为 `zhihu-global` / `zhihu-site`，并同步 `index.mjs` 的引擎表、能力层、显示名、密钥链接与调用分支，设置页来源清单，`README.md` 与测试断言。
+- 新增「搜索 / 工具名称符合 Magpie 宿主命名规则」回归测试，防止后续新增来源再次被宿主静默丢弃；离线测试总数 185。
+
 ## 0.17.0 — 2026-12-28
 
 上游基线：`DDDMUC/dsh-free-search` `1.6.7`（提交 `7f62dac`）
@@ -28,6 +37,7 @@
 - 调用方传入简化取消对象（只有 `{ aborted, reason }`、没有 `addEventListener`）时不再抛 `TypeError: signal?.addEventListener is not a function`。新增 `onSignalAbort` / `offSignalAbort` / `combineAbortSignals` / `linkedController` / `releaseController`，统一改造 `request`、`postJson`、`requestGithubJson`、`resolveSignedLink`、`runScholar`、`requestJsonFollowingRedirects`、`postForm`、`imageRequest`、`fetchPublicPage`、`fetchOaText`、`runWithSignalAbort`、`search()` 的超时与取消监听；`runExtractCli` 在收到简化对象时改用内部 `AbortController` 转发，再交给 `execFile`。真实 `AbortSignal` 路径行为不变。
 - 新增 3 项回归测试（简化 abort 对象下的 `web_search` / `web_fetch`，`runExtractCli` 的 `{ aborted }` 取消，以及 `runGrokCli` 的独立临时目录与回收），离线测试总数 184。
 - `engineRotation` 开启时，被轮换到候选队首的引擎不再被标记为 `fallback` / `degraded`：上游轮换的是路由头本身，该引擎就是本次请求的首选引擎，不应把主动轮换报告成回退。
+- Magpie 宿主只接受 `^[a-z0-9][a-z0-9-]{0,31}$` 的搜索来源 ID，原先带下划线的 `zhihu_global` / `zhihu_site` 会被宿主静默丢弃（70 个注册项只在宿主出现 68 个，设置页「需密钥来源」区仍列出两个知乎来源）。两个来源 ID 改名为 `zhihu-global` / `zhihu-site`，`index.mjs`、设置页来源清单、README 与测试断言同步更新；`searchZhihuEngine` 的调用参数、引擎能力层与显示名保持不变。
 - `agy` 与 X / Grok CLI 的固定工作目录（`%TEMP%/magpie-free-search-agy`、`magpie-free-search-x`）改为每次调用 `mkdtempSync` 独立目录，进程结束、出错或取消时 `rmSync` 回收；并发调用不再共享同一 cwd，也不再在临时目录残留空目录。
 
 ### 未移植（DSH 专用）

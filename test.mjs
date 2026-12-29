@@ -22,7 +22,7 @@ test('Magpie 只声明 settings 面板，不注册独立插件页面', () => {
   assert.match(p.magpie.summary.zh, /29/)
   assert.ok(Buffer.byteLength(p.magpie.summary.zh, 'utf8') <= 300)
   assert.ok(p.magpie.summary.en)
-  assert.equal(p.version, '0.17.0')
+  assert.equal(p.version, '0.17.1')
   assert.equal(p.magpie.panels[0].slot, 'settings')
   assert.equal(p.magpie.panels[0].file, 'page/index.html')
   assert.equal(p.magpie.page, undefined)
@@ -403,7 +403,7 @@ test('Bing 结果解包跳转链接并返回真实来源', async () => {
 
 test('29 个密钥来源均默认关闭，注册为独立搜索 API 且要求密钥', async () => {
   const hooks=await FreeSearchPlugin({}, {enabled:[]})
-  const keyed=['brave','zhipu','serpbase','serper','serply','outcrawl','specstream','tapline','searchapi','serpapi','deepseek-tools','deepseek-official','perplexity','tinyfish','jina','baidu','doubao','kimi','aliyun','metaso','yuanbao','webz','google','yandex','zhihu_global','zhihu_site','openai','gemini','claude']
+  const keyed=['brave','zhipu','serpbase','serper','serply','outcrawl','specstream','tapline','searchapi','serpapi','deepseek-tools','deepseek-official','perplexity','tinyfish','jina','baidu','doubao','kimi','aliyun','metaso','yuanbao','webz','google','yandex','zhihu-global','zhihu-site','openai','gemini','claude']
   for(const id of keyed){
     assert.equal(hooks.search[id].keyOptional,false,id)
     assert.match(hooks.search[id].keysURL,/^https:\/\//,id)
@@ -414,6 +414,20 @@ test('29 个密钥来源均默认关闭，注册为独立搜索 API 且要求密
   await withFetch(async()=>{throw Error('network must not be called')},async()=>{
     for(const id of keyed)await assert.rejects(hooks.search[id].execute({query:'missing key',count:1,key:''},context()),/requires an API key/)
   })
+})
+
+test('所有 search / tool ID 都符合 Magpie 宿主命名规则，避免被静默丢弃', async () => {
+  const hooks = await FreeSearchPlugin({}, { enabled: [], extraTools: true })
+  // Magpie plugin-host: SEARCH_ID = /^[a-z0-9][a-z0-9-]{0,31}$/ and TOOL_NAME = /^[A-Za-z0-9_-]{1,48}$/
+  const HOST_SEARCH_ID = /^[a-z0-9][a-z0-9-]{0,31}$/
+  const HOST_TOOL_NAME = /^[A-Za-z0-9_-]{1,48}$/
+  const badSearch = Object.keys(hooks.search).filter(id => !HOST_SEARCH_ID.test(id))
+  assert.deepEqual(badSearch, [], `search ids rejected by Magpie host: ${badSearch.join(', ')}`)
+  const badTools = Object.keys(hooks.tool).filter(id => !HOST_TOOL_NAME.test(id))
+  assert.deepEqual(badTools, [], `tool names rejected by Magpie host: ${badTools.join(', ')}`)
+  assert.ok(hooks.search['zhihu-global'] && hooks.search['zhihu-site'], 'Zhihu sources stay registered')
+  assert.equal(hooks.search['zhihu-global'].keyOptional, false)
+  assert.equal(hooks.search['zhihu-site'].keyOptional, false)
 })
 
 const keyedCases = [
