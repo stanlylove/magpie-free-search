@@ -312,6 +312,17 @@
             <small class="hint">默认关闭。开启后，公开网页抓取失败时回退到 Parallel；只发送无查询参数、无凭据的公网 URL，直连 401/407 不回退。keyed 模式从插件进程环境变量 <code>PARALLEL_API_KEY</code> 读取密钥，不保存在本页。</small>
           </div>
           <div class="row">
+            <label class="label" for="fetchProTier">腾讯元宝 FetchPro</label>
+            <div class="control">
+              <select id="fetchProTier">
+                <option value="off">off · 关闭</option>
+                <option value="beforeParallel">beforeParallel · 先于 Parallel</option>
+                <option value="afterParallel">afterParallel · Parallel 失败后</option>
+              </select>
+            </div>
+            <small class="hint">默认关闭。上游 1.7.x 的 FetchPro 抓取层：可渲染 JS 页面、解析 ≤30MB PDF；按成功请求计费（5 元 / 1000 次）。读取插件进程环境变量 <code>TENCENTCLOUD_WSA_APIKEY</code>（与「腾讯元宝搜索」同一密钥），不保存在本页；未配置密钥时该档自动跳过。</small>
+          </div>
+          <div class="row">
             <label class="label" for="tavilyBaseUrl">Tavily 端点</label>
             <div class="control"><input id="tavilyBaseUrl" placeholder="留空使用官方端点"></div>
             <small class="hint">仅对 Tavily 生效；自动补全 /search，密钥仍走请求头。</small>

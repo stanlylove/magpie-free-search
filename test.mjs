@@ -22,7 +22,7 @@ test('Magpie 只声明 settings 面板，不注册独立插件页面', () => {
   assert.match(p.magpie.summary.zh, /29/)
   assert.ok(Buffer.byteLength(p.magpie.summary.zh, 'utf8') <= 300)
   assert.ok(p.magpie.summary.en)
-  assert.equal(p.version, '0.17.1')
+  assert.equal(p.version, '0.18.0')
   assert.equal(p.magpie.panels[0].slot, 'settings')
   assert.equal(p.magpie.panels[0].file, 'page/index.html')
   assert.equal(p.magpie.page, undefined)
@@ -3541,4 +3541,249 @@ test('runExtractCli 接受简化 abort 对象并按 aborted 状态取消', async
     timeoutMs: 5000,
   })
   assert.deepEqual(cancelled, { ok: false, reason: 'cancelled' })
+})
+
+// ---------- upstream 1.6.8 / 1.7.x port: fetch hardening, FetchPro, Reddit, Yuanbao, trace.moe ----------
+const cfChallengeEn = '<html><head><title>Just a moment...</title></head><body><div id="challenge-running"></div><script src="https://challenges.cloudflare.com/turnstile/v0/api.js"></script></body></html>'
+const cfChallengeZh = '<html><head><title>请稍候…</title></head><body><p>正在进行安全验证</p><p>由 Cloudflare 提供的性能和安全服务</p></body></html>'
+const bigShellHtml = '<html><body><p>Loading</p><script>' + 'x'.repeat(9000) + '</script></body></html>'
+
+test('挑战页识别：Cloudflare 英文/中文页判为拦截，长正文与空输入不误判', () => {
+  const { looksLikeChallengePage } = internals
+  assert.equal(looksLikeChallengePage(cfChallengeEn), true)
+  assert.equal(looksLikeChallengePage(cfChallengeZh), true)
+  assert.equal(looksLikeChallengePage('<html><head><title>Release notes</title></head><body><article><p>' + 'Real article body. '.repeat(200) + '</p></article></body></html>'), false)
+  assert.equal(looksLikeChallengePage('<html><body><p>' + 'x'.repeat(3000) + '</p><script>window._cf_chl_opt={}</script></body></html>'), false)
+  assert.equal(looksLikeChallengePage(''), false)
+  assert.equal(looksLikeChallengePage(undefined), false)
+})
+
+test('空壳识别：只有大体积且几乎无正文才算未渲染空壳', () => {
+  const { looksLikeHollowShell } = internals
+  assert.equal(looksLikeHollowShell('x'.repeat(9000), '  '), true)
+  assert.equal(looksLikeHollowShell('x'.repeat(9000), 'Loading'), true)
+  assert.equal(looksLikeHollowShell('x'.repeat(9000), 'y'.repeat(400)), false)
+  assert.equal(looksLikeHollowShell('x'.repeat(100), ''), false)
+})
+
+test('设置页暴露 fetchProTier 下拉并参与读取、渲染与保存', () => {
+  const html = readFileSync(new URL('./page/index.html', import.meta.url), 'utf8')
+  const js = readFileSync(new URL('./page/app.js', import.meta.url), 'utf8')
+  assert.match(html, /id="fetchProTier"/)
+  for (const value of ['off', 'beforeParallel', 'afterParallel']) assert.match(html, new RegExp(`<option value="${value}">`))
+  assert.match(js, /fetchProTier:'off'/)
+  assert.match(js, /fetchProTier: \$\('fetchProTier'\)\.value/)
+  assert.match(js, /'parallelFetch','fetchProTier'\]\) next\[id\]/)
+  assert.equal(internals.cfg({}).fetchProTier, 'off')
+  assert.equal(internals.cfg({ fetchProTier: 'beforeParallel' }).fetchProTier, 'beforeParallel')
+})
+
+test('FetchPro：请求参数、响应映射与错误分类', async () => {
+  const { fetchViaYuanbaoPro, yuanbaoProKey } = internals
+  let seen = null
+  await withFetch(async (url, init) => {
+    seen = { url: String(url), init }
+    return json({ Data: { Main: { Content: '# Title\n\nbody text' } } })
+  }, async () => {
+    const md = await fetchViaYuanbaoPro('https://example.com/a', 'sk-test', context().abort)
+    assert.equal(md, '# Title\n\nbody text')
+    assert.equal(seen.url, 'https://api.wsa.cloud.tencent.com/FetchPro')
+    assert.equal(seen.init.headers.authorization, 'Bearer sk-test')
+    assert.deepEqual(JSON.parse(seen.init.body), { Url: 'https://example.com/a', PageTimeout: 10000, NeedHtml: false, NeedImages: false, NeedLinks: false })
+  })
+  await withFetch(async () => json({ Code: 'AuthFailure', Message: 'bad key' }), async () => {
+    await assert.rejects(fetchViaYuanbaoPro('https://example.com/a', 'k', context().abort), /FetchPro API error \(AuthFailure\)/)
+  })
+  await withFetch(async () => new Response('nope', { status: 401 }), async () => {
+    await assert.rejects(fetchViaYuanbaoPro('https://example.com/a', 'k', context().abort), /HTTP 401/)
+  })
+  await withFetch(async () => json({ Data: { Main: { Content: '   ' } } }), async () => {
+    await assert.rejects(fetchViaYuanbaoPro('https://example.com/a', 'k', context().abort), /empty content/)
+  })
+  await assert.rejects(fetchViaYuanbaoPro('ftp://example.com/a', 'k', context().abort), /must be http\(s\)/)
+  assert.equal(yuanbaoProKey({ TENCENTCLOUD_WSA_APIKEY: ' k ' }), 'k')
+  assert.equal(yuanbaoProKey({}), '')
+})
+
+test('web_fetch 拦截挑战页，并按 fetchProTier 升级到 FetchPro（无密钥或 off 时跳过）', async () => {
+  const saved = process.env.TENCENTCLOUD_WSA_APIKEY
+  try {
+    delete process.env.TENCENTCLOUD_WSA_APIKEY
+    const bare = await FreeSearchPlugin({}, { enabled: ['npm'], mode: 'npm', extraTools: true, fetchProTier: 'beforeParallel' })
+    await withDns(publicDns, () => withFetch(async url => {
+      assert.ok(!String(url).includes('FetchPro'), 'no key must skip FetchPro')
+      return new Response(cfChallengeEn, { status: 200, headers: { 'content-type': 'text/html' } })
+    }, async () => {
+      await assert.rejects(bare.tool.web_fetch.execute({ url: 'https://93.184.216.34/cf' }, context()), /bot challenge/i)
+    }))
+
+    process.env.TENCENTCLOUD_WSA_APIKEY = 'sk-test'
+    const called = []
+    const plugin = await FreeSearchPlugin({}, { enabled: ['npm'], mode: 'npm', extraTools: true, fetchProTier: 'beforeParallel' })
+    await withDns(publicDns, () => withFetch(async url => {
+      called.push(String(url))
+      if (String(url).includes('FetchPro')) return json({ Data: { Main: { Content: 'FETCHPRO BODY '.repeat(20) } } })
+      return new Response(cfChallengeEn, { status: 200, headers: { 'content-type': 'text/html' } })
+    }, async () => {
+      const r = JSON.parse(await plugin.tool.web_fetch.execute({ url: 'https://93.184.216.34/cf2' }, context()))
+      assert.match(r.content, /FETCHPRO BODY/)
+      assert.equal(r.url, 'https://93.184.216.34/cf2')
+    }))
+    assert.ok(called.some(u => u.includes('FetchPro')))
+
+    const offCalled = []
+    const offPlugin = await FreeSearchPlugin({}, { enabled: ['npm'], mode: 'npm', extraTools: true })
+    await withDns(publicDns, () => withFetch(async url => {
+      offCalled.push(String(url))
+      return new Response(cfChallengeEn, { status: 200, headers: { 'content-type': 'text/html' } })
+    }, async () => {
+      await assert.rejects(offPlugin.tool.web_fetch.execute({ url: 'https://93.184.216.34/cf3' }, context()), /bot challenge/i)
+    }))
+    assert.ok(!offCalled.some(u => u.includes('FetchPro')))
+    assert.equal(internals.cfg({ fetchProTier: 'bogus' }).fetchProTier, 'off')
+  } finally {
+    if (saved === undefined) delete process.env.TENCENTCLOUD_WSA_APIKEY
+    else process.env.TENCENTCLOUD_WSA_APIKEY = saved
+  }
+})
+
+test('web_fetch 把大体积未渲染空壳交给抓取层，全失败时仍返回短正文', async () => {
+  const { tool } = await FreeSearchPlugin({}, { enabled: ['npm'], mode: 'npm', extraTools: true })
+  await withDns(publicDns, () => withFetch(async () => new Response(bigShellHtml, { status: 200, headers: { 'content-type': 'text/html' } }), async () => {
+    const r = JSON.parse(await tool.web_fetch.execute({ url: 'https://93.184.216.34/shell-big' }, context()))
+    assert.match(r.content, /Loading/)
+  }))
+  const cloud = await FreeSearchPlugin({}, { enabled: ['npm'], mode: 'npm', extraTools: true, parallelFetch: 'keyless' })
+  const attempts = []
+  await withDns(publicDns, () => withFetch(async url => {
+    attempts.push(String(url))
+    if (String(url).includes('mcp.parallel.ai')) throw Error('parallel unavailable')
+    return new Response(bigShellHtml, { status: 200, headers: { 'content-type': 'text/html' } })
+  }, async () => {
+    const r = JSON.parse(await cloud.tool.web_fetch.execute({ url: 'https://93.184.216.34/shell-big2' }, context()))
+    assert.match(r.content, /Loading/)
+  }))
+  assert.ok(attempts.some(u => u.includes('mcp.parallel.ai')), 'hollow shell must be offered to the cloud tier')
+})
+
+test('web_fetch 在取消后不返回空壳的短正文', async () => {
+  const { tool } = await FreeSearchPlugin({}, { enabled: ['npm'], mode: 'npm', extraTools: true })
+  const controller = new AbortController()
+  await withDns(publicDns, () => withFetch(async () => {
+    controller.abort()
+    return new Response(bigShellHtml, { status: 200, headers: { 'content-type': 'text/html' } })
+  }, async () => {
+    await assert.rejects(() => tool.web_fetch.execute({ url: 'https://93.184.216.34/shell-abort' }, { abort: controller.signal }), /Search cancelled/)
+  }))
+})
+
+test('Reddit 平台搜索：配置凭据走 OAuth 并缓存令牌，直连失败回退 site:reddit.com', async () => {
+  const saved = [process.env.REDDIT_CLIENT_ID, process.env.REDDIT_CLIENT_SECRET]
+  try {
+    process.env.REDDIT_CLIENT_ID = 'cid'
+    process.env.REDDIT_CLIENT_SECRET = 'secret'
+    const { tool } = await FreeSearchPlugin({}, { enabled: ['npm'], mode: 'npm', extraTools: true })
+    const seen = []
+    await withDns(publicDns, () => withFetch(async (url, init = {}) => {
+      seen.push({ url: String(url), init })
+      if (String(url).includes('/api/v1/access_token')) return json({ access_token: 'tok-1', expires_in: 3600 })
+      return json({ data: { children: [{ data: { url: 'https://www.reddit.com/r/a', title: 'Post A', selftext: 'body' } }, { data: {} }] } })
+    }, async () => {
+      const first = JSON.parse(await tool.platform_search.execute({ query: 'oauth one', platform: 'reddit' }, context()))
+      const second = JSON.parse(await tool.platform_search.execute({ query: 'oauth two', platform: 'reddit' }, context()))
+      assert.deepEqual(first.results.map(x => x.url), ['https://www.reddit.com/r/a'])
+      assert.equal(second.results.length, 1)
+      assert.equal(seen.filter(call => call.url.includes('/api/v1/access_token')).length, 1, 'token must be cached')
+      assert.equal(seen[0].init.headers.authorization, 'Basic ' + Buffer.from('cid:secret').toString('base64'))
+      assert.match(seen[1].url, /^https:\/\/oauth\.reddit\.com\/search\?q=/)
+      assert.equal(seen[1].init.headers.authorization, 'Bearer tok-1')
+    }))
+
+    delete process.env.REDDIT_CLIENT_ID
+    delete process.env.REDDIT_CLIENT_SECRET
+    const fallback = await FreeSearchPlugin({}, { enabled: ['npm'], mode: 'npm', extraTools: true, cache: false })
+    const bingHtml = '<ul><li class="b_algo"><h2><a href="https://www.reddit.com/r/x/comments/1">Reddit thread</a></h2><p>snippet</p></li>'
+      + '<li class="b_algo"><h2><a href="https://other.example/a">Other</a></h2><p>s</p></li></ul>'
+    await withDns(publicDns, () => withFetch(async url => {
+      const u = String(url)
+      if (u.includes('old.reddit.com')) throw Error('HTTP 403')
+      if (u.includes('bing.com')) return new Response(bingHtml, { status: 200, headers: { 'content-type': 'text/html' } })
+      throw Error(`unexpected fetch: ${u}`)
+    }, async () => {
+      const r = JSON.parse(await fallback.tool.platform_search.execute({ query: 'magpie plugin', platform: 'reddit' }, context()))
+      assert.equal(r.degraded, true)
+      assert.equal(r.requestedSource, 'reddit')
+      assert.equal(r.actualSource, 'web')
+      assert.match(r.warning, /Reddit direct API was unavailable/)
+      assert.deepEqual(r.results.map(x => x.url), ['https://www.reddit.com/r/x/comments/1'])
+    }))
+    assert.equal(internals.redditSourcesFromListing({ data: { children: [{ data: { url: 'https://www.reddit.com/r/a', title: 't', selftext: 's' } }, { data: {} }] } }, 5).length, 1)
+  } finally {
+    if (saved[0] === undefined) delete process.env.REDDIT_CLIENT_ID
+    else process.env.REDDIT_CLIENT_ID = saved[0]
+    if (saved[1] === undefined) delete process.env.REDDIT_CLIENT_SECRET
+    else process.env.REDDIT_CLIENT_SECRET = saved[1]
+  }
+})
+
+test('腾讯元宝 SearchPro 改用官方 Cnt 档位与 Freshness 参数', async () => {
+  const { yuanbaoCnt, yuanbaoFreshness } = internals
+  assert.equal(yuanbaoCnt(1), 10)
+  assert.equal(yuanbaoCnt(12), 20)
+  assert.equal(yuanbaoCnt(50), 50)
+  assert.equal(yuanbaoCnt(999), 50)
+  assert.equal(yuanbaoCnt(''), 10)
+  assert.equal(yuanbaoFreshness('day'), 'd1')
+  assert.equal(yuanbaoFreshness('week'), 'd7')
+  assert.equal(yuanbaoFreshness('month'), 'm1')
+  assert.equal(yuanbaoFreshness('year'), 'y1')
+  assert.equal(yuanbaoFreshness(''), '')
+  assert.equal(yuanbaoFreshness('bogus'), '')
+  const plugin = await FreeSearchPlugin({}, { enabled: ['yuanbao'], mode: 'yuanbao', extraTools: true, yuanbaoMode: 2, maxResults: 12 })
+  let body = null
+  await withFetch(async (_url, init) => {
+    body = JSON.parse(init.body)
+    return json({ Response: { Pages: [JSON.stringify({ url: 'https://example.com/yb', title: 'YB', passage: 'snip' })] } })
+  }, async () => {
+    const rows = await plugin.search.yuanbao.execute({ query: 'cnt freshness', count: 12, key: 'k', timeRange: 'week' }, context())
+    assert.equal(rows[0].url, 'https://example.com/yb')
+    assert.equal(body.Cnt, 20)
+    assert.equal(body.Mode, 2)
+    assert.equal(body.Freshness, 'd7')
+    assert.equal(body.FromTime, undefined)
+    assert.equal(body.ToTime, undefined)
+  })
+})
+
+test('auto 图片搜索：番剧截图子意图先试 trace.moe，相似度不足则回退并标注原因', async () => {
+  const { runImageSearch, isAnimeScreenshotQuery, tracemoeMaxSimilarity, TRACEMOE_MIN_SIMILARITY } = internals
+  assert.equal(TRACEMOE_MIN_SIMILARITY, 0.85)
+  for (const hint of ['which anime is this screenshot from', '这是哪部番的截图', '第几集 动画截图', 'アニメのシーン']) {
+    assert.equal(isAnimeScreenshotQuery(hint), true, hint)
+  }
+  for (const hint of ['anime wallpaper', '插画出处', '']) assert.equal(isAnimeScreenshotQuery(hint), false, hint)
+  assert.equal(tracemoeMaxSimilarity({ sources: [{ snippet: 'episode 6 · similarity 91.2%' }] }), 0.912)
+  assert.equal(tracemoeMaxSimilarity({ sources: [] }), null)
+  await withDns(publicDns, async () => {
+    const high = { ...tracemoePayload, result: [{ ...tracemoePayload.result[0], similarity: 0.93 }] }
+    const highRoute = imageRoutes(deepseekOk())
+    await withFetch(async (url, init) => String(url).startsWith('https://api.trace.moe/search')
+      ? new Response(JSON.stringify(high), { headers: { 'content-type': 'application/json' } })
+      : highRoute.fetchMock(url, init), async () => {
+      const r = await runImageSearch({ image: 'https://img.example/a.png', query: 'which anime is this screenshot from' })
+      assert.equal(r.provider, 'tracemoe')
+      assert.equal(tracemoeMaxSimilarity(r), 0.93)
+      assert.equal(String(r.content ?? ''), '')
+    })
+    const low = { ...tracemoePayload, result: [{ ...tracemoePayload.result[0], similarity: 0.5 }] }
+    const lowRoute = imageRoutes(deepseekOk())
+    await withFetch(async (url, init) => String(url).startsWith('https://api.trace.moe/search')
+      ? new Response(JSON.stringify(low), { headers: { 'content-type': 'application/json' } })
+      : lowRoute.fetchMock(url, init), async () => {
+      const r = await runImageSearch({ image: 'https://img.example/a.png', query: '这是哪部番的截图' })
+      assert.notEqual(r.provider, 'tracemoe')
+      assert.ok(r.sources.length > 0)
+      assert.match(r.content, /trace\.moe top similarity 50\.0% < 85%/)
+    })
+  })
 })

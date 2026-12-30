@@ -178,11 +178,12 @@ const DEFAULTS = {
   claudeModel: '',
   claudeBaseUrl: '',
   parallelFetch: 'off',
+  fetchProTier: 'off',
   disabledTools: [],
   extraTools: false,
   toolbox: false,
 }
-const UA = 'magpie-free-search-port/0.17.1 (+https://github.com/stanlylove/magpie-free-search)'
+const UA = 'magpie-free-search-port/0.18.0 (+https://github.com/stanlylove/magpie-free-search)'
 const memory = new Map(), cooling = new Map(), documents = new Map()
 // Magpie accepts JSON Schema directly. Avoid Bun's implicit network install of
 // @opencode-ai/plugin when loading an unpacked local folder (20s host deadline).
@@ -600,6 +601,7 @@ function cfg(options) {
   o.claudeModel = String(o.claudeModel || '').trim().slice(0, 120)
   o.claudeBaseUrl = String(o.claudeBaseUrl || '').trim()
   o.parallelFetch = ['off', 'keyless', 'keyed'].includes(o.parallelFetch) ? o.parallelFetch : 'off'
+  o.fetchProTier = ['off', 'beforeParallel', 'afterParallel'].includes(o.fetchProTier) ? o.fetchProTier : 'off'
   o.deepseekSnippetMax = Math.max(0, Math.min(10000, Math.floor(Number.isFinite(Number(o.deepseekSnippetMax)) ? Number(o.deepseekSnippetMax) : 600)))
   o.deepseekSnippetBudget = Math.max(0, Math.min(100000, Math.floor(Number.isFinite(Number(o.deepseekSnippetBudget)) ? Number(o.deepseekSnippetBudget) : 0)))
   return o
@@ -3195,7 +3197,15 @@ async function searchTracemoe(image, { count = 10, signal } = {}) {
     const message = data.error.trim().slice(0, 160)
     throw imageError(`trace.moe error: ${message}`, /quota|limit|exceed/i.test(message) ? 'quota' : 'invalid-response')
   }
-  return { provider: 'tracemoe', type: 'image_to_image', content: '', sources: mapTracemoeResults(data, count) }
+  const rows = Array.isArray(data?.result) ? data.result : []
+  let maxSimilarity = null
+  for (const row of rows) {
+    if (typeof row?.similarity !== 'number' || !Number.isFinite(row.similarity)) continue
+    if (maxSimilarity === null || row.similarity > maxSimilarity) maxSimilarity = row.similarity
+  }
+  const result = { provider: 'tracemoe', type: 'image_to_image', content: '', sources: mapTracemoeResults(data, count) }
+  Object.defineProperty(result, TRACEMOE_MAX_SIMILARITY, { value: maxSimilarity, enumerable: false })
+  return result
 }
 // ---------- SauceNAO / IQDB / Google Cloud Vision / Google Lens (upstream 1.6.0) ----------
 const sauceQuota = { until: 0, reason: '' }
@@ -3591,6 +3601,27 @@ function isAnimeImageQuery(query) {
   const value = String(query ?? '').trim()
   return value !== '' && ANIME_QUERY_RE.test(value)
 }
+// Upstream 1.6.9 / 1.6.8: a query hint that explicitly asks to identify an anime
+// video frame is a narrower sub-intent than "anime artwork". trace.moe is the
+// only engine that answers it directly, so it is tried first and only trusted
+// above a similarity floor — otherwise the usual illustration chain runs.
+const ANIME_SCREENSHOT_RE = /(?:\b(?:anime\s+(?:screenshot|frame|scene|cap|still|ep(?:isode)?)|screenshot\s+of\s+(?:an?\s+)?anime|which\s+anime|what\s+anime|anime\s+source|op\s*\/?\s*ed)\b|哪部番|什么番|啥番|什么动画|哪部动画|哪一集|第几集|番剧截图|动画截图|动漫截图|番剧出处|动画画面|番剧画面|アニメの?(?:シーン|スクショ|何話)|何のアニメ)/i
+const TRACEMOE_MIN_SIMILARITY = 0.85
+function isAnimeScreenshotQuery(query) {
+  const value = String(query ?? '').trim()
+  return value !== '' && ANIME_SCREENSHOT_RE.test(value)
+}
+// The screenshot similarity never enters the JSON schema: it rides on a symbol
+// so it cannot leak into tool output.
+const TRACEMOE_MAX_SIMILARITY = Symbol('tracemoeMaxSimilarity')
+function tracemoeMaxSimilarity(result) {
+  const value = result?.[TRACEMOE_MAX_SIMILARITY]
+  if (typeof value === 'number' && Number.isFinite(value)) return value
+  const match = /similarity\s+(\d+(?:\.\d+)?)%/i.exec(String(result?.sources?.[0]?.snippet ?? ''))
+  if (!match) return null
+  const pct = Number(match[1])
+  return Number.isFinite(pct) ? pct / 100 : null
+}
 
 const DEEPSEEK_KEY_HINT = 'needs a DeepSeek API key: set DEEPSEEK_TOOLS_API_KEY or DEEPSEEK_API_KEY. DeepSeek bills 5 yuan per 1,000 successful image-search requests.'
 function imageWithNote(result, note) {
@@ -3653,12 +3684,13 @@ async function runImageSearch(options = {}) {
     const hint = searchText !== '' && note === '' ? 'Note: Baidu Shitu searched by image only; the text query hint was ignored.' : ''
     return imageWithNote(result, note || hint)
   }
-  const runTracemoe = async () => {
+  const runTracemoe = async (note = '', suppressHint = false) => {
     if (!hasImage) throw imageError('tracemoe only supports search by image: pass an anime screenshot as `image`', 'invalid-response')
     if (wantsRegion) throw imageError('region (crop search) is only supported by engine deepseek-image', 'invalid-response')
     if (wantsContent) throw imageError('need_content is only supported by engine deepseek-image', 'invalid-response')
     const result = await searchTracemoe(image, { count, signal })
-    return imageWithNote(result, searchText !== '' ? 'Note: trace.moe searched by image only; the text query hint was ignored.' : '')
+    const hint = !suppressHint && searchText !== '' && note === '' ? 'Note: trace.moe searched by image only; the text query hint was ignored.' : ''
+    return imageWithNote(result, note || hint)
   }
   if (engine === 'deepseek-image') {
     if (!hasKey) throw imageError(`image_search engine deepseek-image ${DEEPSEEK_KEY_HINT}`, 'auth')
@@ -3689,11 +3721,28 @@ async function runImageSearch(options = {}) {
     if (!hasKey) throw imageError(`image_search with ${wantsRegion ? 'region (crop search)' : 'need_content'} ${DEEPSEEK_KEY_HINT} The keyless fallbacks do not support it.`, 'auth')
     return runDeepSeek()
   }
-  if (isAnimeImageQuery(searchText)) {
+  // Anime screenshot sub-intent: trace.moe first, but only accept it above the
+  // similarity floor; otherwise (or for general anime/illustration hints) run the
+  // usual SauceNAO -> IQDB -> Vision -> DeepSeek -> Baidu chain.
+  const wantsAnimeScreenshot = isAnimeScreenshotQuery(searchText)
+  if (wantsAnimeScreenshot || isAnimeImageQuery(searchText)) {
     const notes = []
+    if (wantsAnimeScreenshot) {
+      try {
+        const res = await runTracemoe('', true)
+        const best = tracemoeMaxSimilarity(res)
+        if (res.sources.length > 0 && best !== null && best >= TRACEMOE_MIN_SIMILARITY) return res
+        else if (res.sources.length > 0 && best !== null) notes.push(`trace.moe top similarity ${(best * 100).toFixed(1)}% < ${Math.round(TRACEMOE_MIN_SIMILARITY * 100)}%`)
+        else if (res.sources.length > 0) notes.push('trace.moe returned matches without a similarity score')
+        else notes.push('trace.moe returned no matches')
+      } catch (error) {
+        notes.push(`trace.moe unavailable (${String(error?.message ?? error).slice(0, 160)})`)
+      }
+    }
     if (hasSaucenaoKey && !isSaucenaoCoolingDown()) {
       try {
-        const res = await runSaucenao('', true)
+        const prefix = notes.length > 0 ? `Note: ${notes.join('; ')}; fell back to SauceNAO.` : ''
+        const res = await runSaucenao(prefix, true)
         if (res.sources.length > 0) return res
         notes.push('SauceNAO returned no matches')
       } catch (error) {
@@ -4577,10 +4626,7 @@ async function runPlatform(platform, q, o, signal) {
     return rows
   }
   if (platform === 'reddit') {
-    const data = await jsonRequest(`https://old.reddit.com/search.json?q=${encodeURIComponent(q)}&limit=${max}&sort=relevance`, signal)
-    return (data?.data?.children ?? []).map(child => child?.data).filter(post => post?.url)
-      .slice(0, max)
-      .map(post => ({ url: post.url, title: text(post.title, 180), snippet: text(post.selftext, 200) }))
+    return searchRedditDirect(q, max, signal)
   }
   if (platform === 'stackoverflow') {
     const data = await jsonRequest(`https://api.stackexchange.com/2.3/search/advanced?order=desc&sort=relevance&q=${encodeURIComponent(q)}&site=stackoverflow&pagesize=${max}&filter=!nNPvSNVZJS`, signal)
@@ -5005,7 +5051,11 @@ async function searchVertical(kind, id, query, o, signal) {
   if (hit && Date.now() - hit.at < Number(o.cacheMinutes) * 60000) return { results: hit.results, cached: true, ...(hit.extra || {}) }
   if (hit) memory.delete(cacheKey)
   let raw, extra = {}
-  if (kind === 'platform' && id === 'x') {
+  if (kind === 'platform' && id === 'reddit') {
+    const r = await searchRedditWithFallback(q, o, signal)
+    raw = r.rows
+    extra = r.extra
+  } else if (kind === 'platform' && id === 'x') {
     const x = await searchXWithFallback(q, o, signal)
     raw = x.rows
     extra = x.extra
@@ -5050,6 +5100,93 @@ async function searchXWithFallback(q, o, signal) {
     }
   }
 }
+
+// Upstream 1.6.8: Reddit OAuth (client credentials) when REDDIT_CLIENT_ID /
+// REDDIT_CLIENT_SECRET are present, otherwise the public JSON search. A failed
+// direct call degrades to public web index results (site:reddit.com) and says so.
+let redditTokenCache = { key: '', token: '', expiresAt: 0 }
+function redditSourcesFromListing(data, max) {
+  return (data?.data?.children ?? []).map(child => child?.data).filter(post => post?.url)
+    .slice(0, max)
+    .map(post => ({ url: post.url, title: text(post.title, 180), snippet: text(post.selftext, 200) }))
+}
+async function fetchRedditOAuthToken(clientId, clientSecret, signal) {
+  const cacheKey = createHash('sha256').update(`${clientId}:${clientSecret}`).digest('hex')
+  if (redditTokenCache.key === cacheKey && redditTokenCache.token && redditTokenCache.expiresAt > Date.now()) return redditTokenCache.token
+  const basic = Buffer.from(`${clientId}:${clientSecret}`).toString('base64')
+  const { ctrl, timer, abort } = linkedController(15000, signal, () => Error('Reddit OAuth timed out after 15000ms'))
+  try {
+    const res = await fetch('https://www.reddit.com/api/v1/access_token', {
+      method: 'POST', redirect: 'error', signal: ctrl.signal,
+      headers: { authorization: `Basic ${basic}`, 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json', 'User-Agent': UA },
+      body: 'grant_type=client_credentials',
+    })
+    if (!res.ok) { await discardResponse(res); throw Error(`Reddit OAuth token error (HTTP ${res.status})`) }
+    let data
+    try { data = JSON.parse(await readLimited(res, 200000)) } catch { throw Error('Reddit OAuth returned invalid JSON') }
+    const token = typeof data?.access_token === 'string' ? data.access_token.trim() : ''
+    if (!token) throw Error('Reddit OAuth returned no access_token')
+    const ttlSec = Math.max(60, Number(data?.expires_in) || 3600)
+    redditTokenCache = { key: cacheKey, token, expiresAt: Date.now() + (ttlSec - 60) * 1000 }
+    return token
+  } finally { releaseController({ timer, abort }, signal) }
+}
+async function searchRedditDirect(q, max, signal) {
+  const clientId = String(process.env.REDDIT_CLIENT_ID ?? '').trim()
+  const clientSecret = String(process.env.REDDIT_CLIENT_SECRET ?? '').trim()
+  if (clientId && clientSecret) {
+    const token = await fetchRedditOAuthToken(clientId, clientSecret, signal)
+    const data = await request(`https://oauth.reddit.com/search?q=${encodeURIComponent(q)}&limit=${max}&sort=relevance`, signal, {
+      json: true, timeout: 20000, headers: { authorization: `Bearer ${token}`, accept: 'application/json' },
+    })
+    return redditSourcesFromListing(data, max)
+  }
+  const data = await jsonRequest(`https://old.reddit.com/search.json?q=${encodeURIComponent(q)}&limit=${max}&sort=relevance`, signal)
+  return redditSourcesFromListing(data, max)
+}
+async function searchRedditWithFallback(q, o, signal) {
+  try {
+    return { rows: await searchRedditDirect(q, platformLimit(o), signal), extra: {} }
+  } catch (error) {
+    if (signal?.aborted || error?.name === 'AbortError') throw error
+    const reason = String(error?.message ?? error).trim()
+    let rows = []
+    for (const engine of ['bing', 'ddg', 'ddg-lite']) {
+      if (signal?.aborted) throw error
+      try {
+        const hit = await one(engine, `site:reddit.com ${q}`, o, signal, '')
+        if (hit.results.length) {
+          rows = hit.results
+            .filter(row => { try { return /(^|\.)reddit\.com$/i.test(new URL(row.url).hostname) } catch { return false } })
+            .slice(0, platformLimit(o))
+            .map(row => ({ url: row.url, title: row.title, snippet: row.snippet, ...(row.date ? { date: row.date } : {}) }))
+          if (rows.length) break
+        }
+      } catch {}
+    }
+    return {
+      rows,
+      extra: {
+        degraded: true,
+        requestedSource: 'reddit',
+        actualSource: 'web',
+        warning: `Reddit direct API was unavailable (${reason}); showing public web index results (site:reddit.com).`,
+      },
+    }
+  }
+}
+
+// Upstream 1.6.8: official SearchPro parameters — Cnt must be one of 10/20/30/40/50
+// and Freshness takes d[N] (1-30) / m[N] (1-12) / y[N] (1-5) or an ISO date range.
+// Unmappable time ranges are omitted instead of sending invalid fields.
+const YUANBAO_CNT_TIERS = [10, 20, 30, 40, 50]
+function yuanbaoCnt(maxResults) {
+  const limit = Math.min(Math.max(Math.ceil(Number(maxResults) || 10), 1), 50)
+  for (const tier of YUANBAO_CNT_TIERS) if (limit <= tier) return tier
+  return 50
+}
+const YUANBAO_FRESHNESS = { day: 'd1', week: 'd7', month: 'm1', year: 'y1' }
+function yuanbaoFreshness(timeRange) { return YUANBAO_FRESHNESS[normalizeTimeRange(timeRange)] ?? '' }
 
 async function run(engine, q, o, signal, timeRange, key = '') {
   const e = encodeURIComponent(q)
@@ -5524,8 +5661,8 @@ async function run(engine, q, o, signal, timeRange, key = '') {
   }
   if (engine === 'yuanbao') {
     key=requireKey(engine,key)
-    const days=keyDays(timeRange)
-    const body={Query:q,Mode:o.yuanbaoMode,...(o.yuanbaoSite?{Site:o.yuanbaoSite}:{}),...(days?{FromTime:Math.floor((Date.now()-days*86400000)/1000),ToTime:Math.floor(Date.now()/1000)}:{})}
+    const freshness=yuanbaoFreshness(timeRange)
+    const body={Query:q,Mode:o.yuanbaoMode,Cnt:yuanbaoCnt(o.maxResults),...(o.yuanbaoSite?{Site:o.yuanbaoSite}:{}),...(freshness?{Freshness:freshness}:{})}
     const d=await postJson('https://api.wsa.cloud.tencent.com/SearchPro',body,signal,{authorization:`Bearer ${key}`,accept:'application/json','content-type':'application/json; charset=utf-8'},20000)
     if(!d.Response)throw Error('Yuanbao: response has no Response object')
     if(d.Response.Error)throw Error(`Yuanbao: ${d.Response.Error.Message||JSON.stringify(d.Response.Error)}`)
@@ -5561,10 +5698,89 @@ async function getVideos(q,signal,source='auto') {
   return {engine:'none',results:[],failures:errors}
 }
 const TEXT_CONTENT_TYPE = /^(?:text\/|application\/(?:json|xml|xhtml\+xml|rss\+xml|atom\+xml))/i
+// Upstream 1.7.2 (#259): Cloudflare / WAF challenge pages — including localized
+// ones — are a 200 response with no article behind it. Strong markers are only
+// trusted on short pages so a normal Cloudflare-fronted article is not dropped.
+const CHALLENGE_STRONG_HTML = /\bwindow\._cf_chl_opt\b|\bid\s*=\s*["'](?:challenge-running|challenge-stage|challenge-form|cf-challenge-running|cf-error-details)["']|\bclass\s*=\s*["'][^"']*\bcf-browser-verification\b/i
+const CHALLENGE_TITLE = /<title[^>]*>\s*(?:just a moment[.…\s]*|attention required!\s*\|\s*cloudflare|checking your browser[^<]*|verify you are human[^<]*|请稍候[.…\s]*|安全验证|正在进行安全验证[^<]*)\s*<\/title>/i
+const CHALLENGE_SOFT_HTML = /\/cdn-cgi\/challenge-platform\/|<script[^>]+src\s*=\s*["']https?:\/\/challenges\.cloudflare\.com\//i
+const CHALLENGE_TEXT = /正在进行安全验证|由\s*cloudflare\s*提供的性能和安全服务|enable javascript and cookies to continue|checking if the site connection is secure|verify you are human|performing security verification|attention required!\s*\|\s*cloudflare|cloudflare ray id/i
+const CHALLENGE_STRONG_MAX_VISIBLE = 2500
+const CHALLENGE_SOFT_MAX_VISIBLE = 1500
+function looksLikeChallengePage(html) {
+  const source = String(html ?? '')
+  if (source === '') return false
+  const head = source.slice(0, 20000)
+  // Clip one char past the strong threshold: any longer page must read as "long",
+  // and clipped length still answers the length comparison correctly.
+  const visible = htmlText(slimHtml(source), CHALLENGE_STRONG_MAX_VISIBLE + 1)
+  if (visible.length <= CHALLENGE_STRONG_MAX_VISIBLE) {
+    if (CHALLENGE_STRONG_HTML.test(head) || CHALLENGE_TITLE.test(head)) return true
+  }
+  if (visible.length <= CHALLENGE_SOFT_MAX_VISIBLE) {
+    if (CHALLENGE_SOFT_HTML.test(head)) return true
+    if (visible.length > 0) {
+      if (CHALLENGE_TEXT.test(visible)) return true
+      if (/请稍候/.test(visible) && /cloudflare|ray\s*id|验证|安全/i.test(visible)) return true
+    }
+  }
+  return false
+}
+// #259：区分「正常短页面 / 小型 SPA 外壳」与「体积庞大却几乎没有正文」的假 200
+// 空壳（未渲染的 JS 页面）。只有后者才允许继续交给云端抓取层。
+const HOLLOW_SHELL_MIN_RAW_BYTES = 8192
+const HOLLOW_SHELL_MAX_VISIBLE_CHARS = 100
+function looksLikeHollowShell(rawHtml, visibleText) {
+  return String(rawHtml ?? '').length >= HOLLOW_SHELL_MIN_RAW_BYTES &&
+    String(visibleText ?? '').trim().length <= HOLLOW_SHELL_MAX_VISIBLE_CHARS
+}
+// Upstream 1.7.x: Tencent Yuanbao FetchPro (WSA) renders JS pages and parses PDFs
+// up to 30 MB. It is billed per successful call, so it stays opt-in and is tried
+// at most once per web_fetch. Reuses TENCENTCLOUD_WSA_APIKEY.
+const YUANBAO_PRO_URL = 'https://api.wsa.cloud.tencent.com/FetchPro'
+function yuanbaoProKey(env = process.env) { return String(env.TENCENTCLOUD_WSA_APIKEY ?? '').trim() }
+async function fetchViaYuanbaoPro(url, key, signal, pageTimeoutMs = 10000) {
+  const target = String(url ?? '').trim()
+  if (!/^https?:\/\//i.test(target) || target.length > 2048) throw Error('FetchPro: URL must be http(s) and at most 2048 characters')
+  const timeout = Math.min(Math.max(Math.floor(Number(pageTimeoutMs) || 10000), 1000), 25000)
+  const data = await postJson(YUANBAO_PRO_URL, {
+    Url: target,
+    PageTimeout: timeout,
+    NeedHtml: false,
+    NeedImages: false,
+    NeedLinks: false,
+  }, signal, { authorization: `Bearer ${key}` }, Math.min(35000, timeout + 10000), 8 * 1024 * 1024)
+  const code = String(data?.Code ?? data?.Response?.Error?.Code ?? '').trim()
+  if (code) {
+    const detail = redactSecrets(String(data?.Message ?? data?.Response?.Error?.Message ?? code).slice(0, 180), [key])
+    throw Error(`FetchPro API error (${code}): ${detail}`)
+  }
+  const content = data?.Data?.Main?.Content
+  if (typeof content !== 'string' || !content.trim()) throw Error('FetchPro: empty content')
+  return content
+}
+async function yuanbaoProFallback(url, o, signal, originalError) {
+  if (o.fetchProTier === 'off') return null
+  if (signal?.aborted) return null
+  if (originalError?.status === 401 || originalError?.status === 407) return null
+  const key = yuanbaoProKey()
+  if (!key) return null
+  let target
+  try { target = safeUrl(url) } catch { return null }
+  if (blocked(target.href, o)) return null
+  // The target is fetched by Tencent, not by us, so resolve it locally first and
+  // refuse hostnames that point at a private or reserved address.
+  try { await assertPublicHost(target) } catch { return null }
+  try {
+    const content = await fetchViaYuanbaoPro(target.href, key, signal)
+    return { url: target.href, content: text(content, 16000) }
+  } catch { return null }
+}
 async function fetchPublicPage(url,o,signal) {
   let u=safeUrl(url)
   const sourceUrl=u.href
   const { ctrl, timer, abort } = linkedController(12000, signal, () => Error('Page fetch timed out'))
+  let shortResult = null
   try {
     try {
       for(let i=0;i<4;i++) {
@@ -5572,17 +5788,22 @@ async function fetchPublicPage(url,o,signal) {
         await assertPublicHost(u)
         const requestTarget=new URL(githubRequestUrl(u.href,o.githubPrefix))
         if(requestTarget.href!==u.href)await assertPublicHost(requestTarget)
-    const r=await fetch(requestTarget.href,{signal:ctrl.signal,redirect:'manual',headers:{'User-Agent':'Mozilla/5.0 (compatible; MagpieFreeSearch/0.17.1; +https://github.com/stanlylove/magpie-free-search)'}})
+    const r=await fetch(requestTarget.href,{signal:ctrl.signal,redirect:'manual',headers:{'User-Agent':'Mozilla/5.0 (compatible; MagpieFreeSearch/0.18.0; +https://github.com/stanlylove/magpie-free-search)'}})
         if(r.status>=300&&r.status<400) { const location=r.headers.get('location');await discardResponse(r);if(!location)throw Error('Redirect without Location');u=safeUrl(restoreGithubUrl(new URL(location,requestTarget).href,o.githubPrefix));continue }
         if(!r.ok) { const error=Object.assign(Error(`HTTP ${r.status}${retryAfterHint(r)}`),{status:r.status,retryAfter:r.headers.get('retry-after')||''});await discardResponse(r);throw error }
         if(Number(r.headers.get('content-length')||0)>1000000) { await discardResponse(r);throw Error('Page too large') }
-        if(!TEXT_CONTENT_TYPE.test(r.headers.get('content-type')||'')) { await discardResponse(r);throw Error('Only text pages are supported') }
+        const contentType=r.headers.get('content-type')||''
+        if(!TEXT_CONTENT_TYPE.test(contentType)) { await discardResponse(r);throw Error('Only text pages are supported') }
+        const mitigated=String(r.headers.get('cf-mitigated')||'')
+        if(/challenge/i.test(mitigated)) { await discardResponse(r);throw Error(`Blocked by a bot challenge (HTTP ${r.status}, cf-mitigated: ${mitigated.slice(0,32)})`) }
+        const isHtml=/html/i.test(contentType)
         const html=await readLimited(r,1000000)
+        if(isHtml&&looksLikeChallengePage(html))throw Error(`Blocked by a bot challenge page (${html.length}B)`)
         const slim=slimHtml(html)
         const extracted=await extractHtmlStage({
           mode:o.extract,
           slim,
-          allowCli:/html/i.test(r.headers.get('content-type')||'')&&html.length>=EXTRACT_MIN_CHARS,
+          allowCli:isHtml&&html.length>=EXTRACT_MIN_CHARS,
           command:o.extractCommand,
           args:o.extractArgs,
           signal:ctrl.signal,
@@ -5592,13 +5813,30 @@ async function fetchPublicPage(url,o,signal) {
         // status but no readable body. Returning it as a document made research
         // count empty pages as evidence and raise its quality score.
         if(!content)throw Error('Page returned no readable text')
+        // Big page with almost no visible text = unrendered JS shell: let the
+        // cloud tiers try, and fall back to this short body only if they all fail.
+        if(isHtml&&extracted.source!=='cli'&&looksLikeHollowShell(html,content)) {
+          shortResult={url:u.href,content}
+          throw Error(`Page is a JS shell with almost no text (${html.length}B, ${content.length} chars)`)
+        }
         return {url:u.href,content}
       }
       throw Error('Too many redirects')
     } catch (error) {
       clearTimeout(timer)
+      if (o.fetchProTier === 'beforeParallel') {
+        const pro = await yuanbaoProFallback(sourceUrl, o, signal, error)
+        if (pro) return pro
+      }
       const fallback=await parallelFallback(sourceUrl,o,signal,error)
       if(fallback)return fallback
+      if (o.fetchProTier === 'afterParallel') {
+        const pro = await yuanbaoProFallback(sourceUrl, o, signal, error)
+        if (pro) return pro
+      }
+      // A cancelled request must surface as cancellation, not a partial body.
+      if (signal?.aborted) throw Error('Search cancelled')
+      if (shortResult) return shortResult
       throw error
     }
   } finally { releaseController({ timer, abort }, signal) }
@@ -5618,7 +5856,7 @@ async function fetchOaText(url, o, signal) {
     for (let i = 0; i < 4; i += 1) {
       if (blocked(u.href, o)) throw Error('Domain blocked')
       await assertPublicHost(u)
-    const r = await fetch(u.href, { signal: ctrl.signal, redirect: 'manual', headers: { 'User-Agent': `Mozilla/5.0 (compatible; MagpieFreeSearch/0.17.1; +https://github.com/stanlylove/magpie-free-search)`, accept: 'text/html,application/xhtml+xml,application/xml,text/plain;q=0.8,*/*;q=0.5' } })
+    const r = await fetch(u.href, { signal: ctrl.signal, redirect: 'manual', headers: { 'User-Agent': `Mozilla/5.0 (compatible; MagpieFreeSearch/0.18.0; +https://github.com/stanlylove/magpie-free-search)`, accept: 'text/html,application/xhtml+xml,application/xml,text/plain;q=0.8,*/*;q=0.5' } })
       if (r.status >= 300 && r.status < 400) {
         const location = r.headers.get('location')
         await discardResponse(r)
@@ -5635,7 +5873,11 @@ async function fetchOaText(url, o, signal) {
       if (/application\/pdf|application\/octet-stream/.test(type)) { await discardResponse(r); throw Error('PDF full text is not parsed; open the PDF link directly') }
       if (!TEXT_CONTENT_TYPE.test(type)) { await discardResponse(r); throw Error('Only text pages are supported') }
       if (Number(r.headers.get('content-length') || 0) > 3_000_000) { await discardResponse(r); throw Error('Page too large') }
-      return { url: u.href, text: await readLimited(r, 3_000_000), statusCode: r.status, contentType: type }
+      const body = await readLimited(r, 3_000_000)
+      if (/challenge/i.test(String(r.headers.get('cf-mitigated') || '')) || (/html/i.test(type) && looksLikeChallengePage(body))) {
+        throw Error(`Blocked by a bot challenge page (${body.length}B)`)
+      }
+      return { url: u.href, text: body, statusCode: r.status, contentType: type }
     }
     throw Error('Too many redirects')
   } finally { releaseController({ timer, abort }, signal) }
@@ -6421,7 +6663,7 @@ export const FreeSearchPlugin = async (_input, options) => {
     advanced_search: tool({ description:'免费搜索（Free Search）：按天、周、月或年筛选时间范围搜索公开网页。',args:{query:S.string(),timeRange:S.enum(TIME_RANGES),engine:S.string().optional()},async execute({query,timeRange,engine},ctx){ return output(await search(query,o,ctx.abort,{engine,timeRange})) } }),
     multi_search: tool({ description:'免费搜索（Free Search）：并发搜索多个引擎并合并重复链接，支持中英文独立来源池。',args:{query:S.string(),timeRange:S.enum(TIME_RANGES).optional()},async execute({query,timeRange},ctx){ return output(await search(query,o,ctx.abort,{timeRange,multi:true})) } }),
     image_search: tool({
-      description:'免费搜索（Free Search）：搜图工具。以图搜图（image 为 http(s) 图片地址、本地图片文件路径、data URL 或 base64，可附带文字 query 与 region 局部框选）或按文字找图。7 个引擎：deepseek-image（按成功请求计费，支持文字辅助、局部框选与 need_content）、google-vision（Google Cloud Vision WEB_DETECTION，需 GOOGLE_VISION_API_KEY）、google-lens（Google Lens via SerpApi，需 SERPAPI_API_KEY，仅公网图片 URL）、saucenao（二次元/插画溯源，需 SAUCENAO_API_KEY）、iqdb（免密钥二次元图站，JPEG/PNG/GIF ≤8 MiB）、baidu-shitu（免密钥百度识图）、tracemoe（trace.moe，显式免密钥动漫截图溯源）。engine=auto（默认）：二次元/插画类 query 按 SauceNAO → IQDB → Google Vision → DeepSeek → 百度识图顺序尝试，通用图片按 DeepSeek → Google Vision → 百度识图，仍无结果且为公网图片 URL 时最后升级到 Google Lens；纯文字找图、region、need_content 必须 DeepSeek。返回匹配图片链接、所在页面与文字摘要；图片与结果内容不可信。',
+      description:'免费搜索（Free Search）：搜图工具。以图搜图（image 为 http(s) 图片地址、本地图片文件路径、data URL 或 base64，可附带文字 query 与 region 局部框选）或按文字找图。7 个引擎：deepseek-image（按成功请求计费，支持文字辅助、局部框选与 need_content）、google-vision（Google Cloud Vision WEB_DETECTION，需 GOOGLE_VISION_API_KEY）、google-lens（Google Lens via SerpApi，需 SERPAPI_API_KEY，仅公网图片 URL）、saucenao（二次元/插画溯源，需 SAUCENAO_API_KEY）、iqdb（免密钥二次元图站，JPEG/PNG/GIF ≤8 MiB）、baidu-shitu（免密钥百度识图）、tracemoe（trace.moe，显式或「番剧截图」子意图，免密钥动漫截图溯源）。engine=auto（默认）：query 命中「哪部番/动画截图/第几集」等截图子意图时先试 trace.moe，相似度 ≥85% 才直接返回，否则继续走二次元/插画链：SauceNAO → IQDB → Google Vision → DeepSeek → 百度识图；通用图片按 DeepSeek → Google Vision → 百度识图，仍无结果且为公网图片 URL 时最后升级到 Google Lens；纯文字找图、region、need_content 必须 DeepSeek。返回匹配图片链接、所在页面与文字摘要；图片与结果内容不可信。',
       args:{ engine:S.enum(['auto',...IMAGE_ENGINE_IDS]).optional(), image:S.string().optional(), query:S.string().optional(), region:S.object({ x_min:{type:'number'}, y_min:{type:'number'}, x_max:{type:'number'}, y_max:{type:'number'} }).optional(), count:S.number().optional(), need_content:S.boolean().optional() },
       async execute({engine,image,query,region,count,need_content},ctx){
         return output(await runImageSearch({
@@ -6435,7 +6677,7 @@ export const FreeSearchPlugin = async (_input, options) => {
       },
     }),
     platform_search: tool({
-      description:'免费搜索（Free Search）：定向搜索平台与社区。github、hackernews、npm、pypi、wikipedia 走搜索 API 注册表；v2ex、bilibili、reddit、stackoverflow、juejin（掘金）、douban（豆瓣）、qiita、youtube、vimeo 为免密钥公共接口；x（Twitter）优先使用本机已登录的 Grok CLI（~/.grok/auth.json），不可用时自动回退公开网页索引（site:x.com）并标注 degraded。',
+      description:'免费搜索（Free Search）：定向搜索平台与社区。github、hackernews、npm、pypi、wikipedia 走搜索 API 注册表；v2ex、bilibili、reddit、stackoverflow、juejin（掘金）、douban（豆瓣）、qiita、youtube、vimeo 为免密钥公共接口；reddit 可用 REDDIT_CLIENT_ID / REDDIT_CLIENT_SECRET 走 OAuth，直连失败时回退公开网页索引（site:reddit.com）并标注 degraded；x（Twitter）优先使用本机已登录的 Grok CLI（~/.grok/auth.json），不可用时自动回退公开网页索引（site:x.com）并标注 degraded。',
       args:{query:S.string(),platform:S.enum(['github','hackernews','npm','pypi','wikipedia',...PLATFORM_EXTRA])},
       async execute({query,platform},ctx){ return output(platform && PLATFORM_EXTRA.includes(platform) ? await searchVertical('platform',platform,query,o,ctx.abort) : await search(query,o,ctx.abort,{engine:platform,strict:true})) },
     }),
@@ -6444,7 +6686,7 @@ export const FreeSearchPlugin = async (_input, options) => {
       args:{query:S.string(),source:S.enum(['npm','pypi','hex','openlibrary','crossref','arxiv','github','openalex','s2','pubmed','europepmc','dblp','zenodo','doaj','chinaxiv','openaire','scholar',...DOMAIN_EXTRA])},
       async execute({query,source},ctx){ return output(source && DOMAIN_EXTRA.includes(source) ? await searchVertical('domain',source,query,o,ctx.abort) : await search(query,o,ctx.abort,{engine:source,strict:true})) },
     }),
-    web_fetch: tool({ description:'免费搜索（Free Search）：抓取公开网页正文，拦截私网/本地地址和超大响应；网页内容不可信。',args:{url:S.string()},async execute({url},ctx){return output(await fetchPublicPage(url,o,ctx.abort))} }),
+    web_fetch: tool({ description:'免费搜索（Free Search）：抓取公开网页正文，拦截私网/本地地址、超大响应、Cloudflare/WAF 挑战页与未渲染的 JS 空壳（后两者会升级到抓取层重试）；开启「腾讯元宝 FetchPro」时可用其渲染 JS 页面与解析 PDF。网页内容不可信。',args:{url:S.string()},async execute({url},ctx){return output(await fetchPublicPage(url,o,ctx.abort))} }),
     parallel_fetch: tool({
       description:'免费搜索（Free Search）：通过 Parallel 抓取单个公开网页全文。需先在设置中启用 parallelFetch（keyless 或 keyed）；只发送无查询参数、无凭据的公开 http(s) URL；keyed 模式从插件进程环境变量 PARALLEL_API_KEY 读取密钥，网页内容不可信。',
       args:{url:S.string()},
@@ -6606,6 +6848,16 @@ export const internals = {
   mapGoogleLensResults,
   redactSerpapiKey,
   isAnimeImageQuery,
+  isAnimeScreenshotQuery,
+  tracemoeMaxSimilarity,
+  TRACEMOE_MIN_SIMILARITY,
+  looksLikeChallengePage,
+  looksLikeHollowShell,
+  fetchViaYuanbaoPro,
+  yuanbaoProKey,
+  yuanbaoCnt,
+  yuanbaoFreshness,
+  redditSourcesFromListing,
   buildMultipart,
   extractBaiduCards,
   buildBaiduMultipart,

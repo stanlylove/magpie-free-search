@@ -2,6 +2,37 @@
 
 本项目的插件版本、Git 标签和 GitHub Release 使用同一个版本号。每条记录同时标注本次同步的上游 `DDDMUC/dsh-free-search` 版本与提交，便于核对移植范围。
 
+## 0.18.0 — 2026-12-30
+
+上游基线：`DDDMUC/dsh-free-search` `1.7.4`（提交 `fa7d5a8`，标签 `v1.7.4`）；本次对比上一基线 `1.6.7`（`7f62dac`），覆盖上游 `1.6.8`–`1.7.4`。
+
+### 新增
+
+- 抓取层识别 Cloudflare / WAF 挑战页（上游 `1.7.2` `#259`）：`web_fetch` 与 `scholar_fulltext` 的直连抓取新增 `cf-mitigated: challenge` 响应头判断与 `looksLikeChallengePage` 页面识别（英文 `Just a moment...`、`Attention Required! | Cloudflare`、`Verify you are human` 与中文 `请稍候…` / `正在进行安全验证` / `由 Cloudflare 提供的性能和安全服务` 等本地化页面），不再把挑战页当 200 正文返回，而是继续升级到云端抓取层（Parallel / FetchPro）；强特征只在可见正文 ≤2500 字、脚本特征只在 ≤1500 字时生效，避免误杀挂在 Cloudflare 后的长文章。
+- 抓取层识别未渲染的 JS 空壳（上游 `1.7.2` `#259`）：新增 `looksLikeHollowShell`（原始 HTML ≥8 KiB 且可见正文 ≤100 字），命中时把页面交给云端抓取层重试；云端全部失败或未启用时仍原样返回这份短正文，普通短页面（小于 8 KiB）行为不变。
+- 腾讯元宝 FetchPro 抓取档（上游 `1.7.x`）：新增 `fetchViaYuanbaoPro`（`POST https://api.wsa.cloud.tencent.com/FetchPro`，`NeedHtml/NeedImages/NeedLinks=false`，8 MB 上限，返回 `Data.Main.Content` Markdown）与 `yuanbaoProFallback`；新增设置 `fetchProTier`：`off`（默认）/ `beforeParallel`（直连失败后先试 FetchPro）/ `afterParallel`（Parallel 失败后再试），读取插件进程环境变量 `TENCENTCLOUD_WSA_APIKEY`，未配置密钥、目标域名在黑名单或直连 401/407 时自动跳过。上游的 `afterBrowser` / `beforeExa` 在本仓库映射为 `beforeParallel` / `afterParallel`（本插件没有浏览器抓取层）。
+- Reddit 平台搜索增强（上游 `1.6.8`）：配置 `REDDIT_CLIENT_ID` / `REDDIT_CLIENT_SECRET` 时改走 OAuth（`client_credentials`，令牌进程内缓存并在过期前 60 秒刷新，请求 `oauth.reddit.com/search`），否则沿用 `old.reddit.com/search.json`；直连失败（非取消）时回退公开网页索引 `site:reddit.com`，只保留 `reddit.com` 域名结果，并返回 `degraded:true`、`requestedSource:'reddit'`、`actualSource:'web'` 与 `warning`。
+- 腾讯元宝搜索改用官方 SearchPro 参数（上游 `1.6.8`）：新增 `yuanbaoCnt`（把结果数映射到官方 10/20/30/40/50 档位）与 `yuanbaoFreshness`（`day→d1`、`week→d7`、`month→m1`、`year→y1`，无法映射时省略），请求体新增 `Cnt` 与 `Freshness`，不再发送 `FromTime` / `ToTime`。
+- 番剧截图子意图（上游 `1.6.9` / `1.6.8`）：新增 `isAnimeScreenshotQuery`（识别「哪部番 / 什么番 / 第几集 / 动画截图 / 番剧出处 / which anime / anime screenshot / アニメのシーン」等提示）与 `tracemoeMaxSimilarity`（相似度挂在不可枚举 symbol 上，不进入 JSON 输出）；`image_search` 的 `auto` 在命中该子意图时先试 `tracemoe`，仅当最高相似度 ≥85%（`TRACEMOE_MIN_SIMILARITY`）才直接返回，否则把 `trace.moe top similarity x% < 85%` 写入说明并继续 SauceNAO → IQDB → Google Vision → DeepSeek → 百度识图链路；落回 SauceNAO 时的说明前缀与上游一致。
+
+### 兼容与安全
+
+- 设置页新增「腾讯元宝 FetchPro」下拉（`page/index.html`、`app.js` 的 `defaults` / `snapshot` / 渲染 / 保存），默认 `off`，不改变既有默认行为；`cfg()` 对非法 `fetchProTier` 回落为 `off`。
+- `web_fetch`、`platform_search`、`image_search` 的工具描述同步补充挑战页/空壳/FetchPro、Reddit OAuth 与降级、`tracemoe` 子意图与 85% 门槛。
+- FetchPro 仅在 `fetchProTier` 非 `off` 且配置密钥时调用，每次 `web_fetch` 至多一次，URL 先经 `safeUrl` 校验（拒绝私网、回环与带凭据地址）并检查域名黑名单。
+- 未新增运行时依赖；新增辅助函数继续通过非函数 `internals` 暴露（`looksLikeChallengePage`、`looksLikeHollowShell`、`fetchViaYuanbaoPro`、`yuanbaoProKey`、`yuanbaoCnt`、`yuanbaoFreshness`、`redditSourcesFromListing`、`isAnimeScreenshotQuery`、`tracemoeMaxSimilarity`、`TRACEMOE_MIN_SIMILARITY`）。
+- 新增 10 项回归测试（挑战页识别、空壳识别、设置页 `fetchProTier` 接线、FetchPro 请求与错误、`web_fetch` 按档升级、空壳降级保留短正文、取消后不返回空壳短正文、Reddit OAuth 缓存与 `site:reddit.com` 回退、元宝 `Cnt`/`Freshness`、番剧截图子意图与 85% 门槛回退），离线测试总数 195。
+- 取消语义补齐：`web_fetch` 在请求被取消时抛出 `Search cancelled`，不再回落到空壳短正文；Reddit OAuth 令牌缓存键改用 SHA-256 摘要，不在内存索引里保留明文 `client_secret`。
+- `package.json` 版本、UA 与测试断言同步到 `0.18.0`；许可证继续使用 `MIT + No Capture License (MITNC-1.1)`，不跟随上游 `1.3.7+` 的 `MITNC-1.0`。
+
+### 未移植（DSH 专用）
+
+- `session_switch.js` 与输入栏引擎切换（`turn` / `session` 作用域、切换提醒、`agent.ctx.tools.restrict` 首轮省略联网工具定义）、`web_access_guard` 的 `omitTools` 持久化：依赖 DSH 的会话与工具注册 API。
+- 右栏深度研究报告菜单（`deleteReportFile` / `revealReportFile`、检查状态与缓存提示、`deep_research_view.js`）：依赖 DSH Web 桥与本地 `explorer.exe` 打开动作，本插件没有报告存储与侧栏。
+- 网页侧改动：composer 下拉统一、回到顶部浮球、侧栏标签拆分与轮询去重、活动面板与 i18n、`1.7.1` 构建期 CSS 压缩（`src/client/*`、`src/server/*`、`lib/client.js`、`tools/build.mjs`）。
+- 系统提示词相关（`prompt_builder.js` 的模式无关化、`prompt_i18n.js` 的切换提醒文案、内容未变时不再重挂提示段）：Magpie 插件不注入系统提示词，无对应 API。
+- 上游 `lib/index.js` 的 Web 桥路由重构与设置变更不再整库清空 `searchCache`：本插件没有 DSH Web 桥，缓存键已包含语义字段。
+
 ## 0.17.1 — 2026-12-29
 
 上游基线：`DDDMUC/dsh-free-search` `1.6.7`（提交 `7f62dac`）

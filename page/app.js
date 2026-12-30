@@ -19,7 +19,7 @@
     ['image_search','图片搜索','7 个引擎：DeepSeek、Google Vision、Google Lens、SauceNAO、IQDB、百度识图、trace.moe'],
     ['platform_search','平台搜索','GitHub、HN、npm、PyPI、Wikipedia，以及 V2EX、Bilibili、Reddit、Stack Overflow、掘金、豆瓣、Qiita、YouTube、Vimeo、X'],
     ['domain_search','领域搜索','软件包、图书、论文、代码仓库，以及安全、金融、事实、新闻、法律等 29 个免密钥垂直源'],
-    ['web_fetch','网页抓取','读取公开网页正文，拦截私网地址'],
+    ['web_fetch','网页抓取','读取公开网页正文，拦截私网地址、挑战页与未渲染外壳'],
     ['parallel_fetch','Parallel 抓取','经 Parallel 抓取单个公开网页全文（默认关闭）'],
     ['research','研究','搜索并抓取最多 3 个页面，生成证据包'],
     ['free_search_test','引擎诊断','对已启用引擎发起真实测试请求'],
@@ -80,6 +80,7 @@
     claudeModel:'',
     claudeBaseUrl:'',
     parallelFetch:'off',
+    fetchProTier:'off',
     disabledTools:[],
     extraTools:false,
     toolbox:false,
@@ -175,6 +176,7 @@
     claudeModel: $('claudeModel').value,
     claudeBaseUrl: $('claudeBaseUrl').value,
     parallelFetch: $('parallelFetch').value,
+    fetchProTier: $('fetchProTier').value,
     extraTools: $('extraTools').checked,
     toolbox: $('toolbox').checked,
     disabledTools: [...$('tools').querySelectorAll('input:not(:checked)')].map(x => x.value),
@@ -229,7 +231,7 @@
     setupFilter('scholarFilter', 'scholarFilterClear', 'scholarFilterCount', 'scholarFilterEmpty', 'scholar')
     setupFilter('keyedFilter', 'keyedFilterClear', 'keyedFilterCount', 'keyedFilterEmpty', 'keyed')
     const render = value => {
-      for (const id of ['mode','searchProfile','safeSearch','cacheMinutes','maxResults','searchBudgetMs','engineTimeoutMs','bingMarket','multiMaxEngines','multiMinSources','multiMaxResults','deepseekSnippetMax','deepseekSnippetBudget','deepseekMinScore','searxngUrl','tavilyBaseUrl','perplexityBaseUrl','perplexityModel','deepseekBaseUrl','zhipuSearchEngine','metasoScope','yuanbaoMode','yuanbaoSite','githubPrefix','googleCseId','yandexFolderId','yandexSearchType','openaiModel','openaiBaseUrl','geminiModel','geminiBaseUrl','claudeModel','claudeBaseUrl','parallelFetch']) $(id).value = value[id] ?? ''
+      for (const id of ['mode','searchProfile','safeSearch','cacheMinutes','maxResults','searchBudgetMs','engineTimeoutMs','bingMarket','multiMaxEngines','multiMinSources','multiMaxResults','deepseekSnippetMax','deepseekSnippetBudget','deepseekMinScore','searxngUrl','tavilyBaseUrl','perplexityBaseUrl','perplexityModel','deepseekBaseUrl','zhipuSearchEngine','metasoScope','yuanbaoMode','yuanbaoSite','githubPrefix','googleCseId','yandexFolderId','yandexSearchType','openaiModel','openaiBaseUrl','geminiModel','geminiBaseUrl','claudeModel','claudeBaseUrl','parallelFetch','fetchProTier']) $(id).value = value[id] ?? ''
       if (!['off','fast','balanced','deep'].includes($('searchProfile').value)) $('searchProfile').value = 'off'
       const list = id => Array.isArray(value[id]) ? value[id] : defaults[id]
       for (const id of ['zhPool','enPool','fallback','blockedDomains','degoogInstances']) $(id).value = list(id).join(', ')
@@ -271,7 +273,7 @@
       status('正在保存…', 'info')
       try {
         const next = { ...o }
-        for (const id of ['mode','searchProfile','safeSearch','bingMarket','searxngUrl','tavilyBaseUrl','perplexityBaseUrl','perplexityModel','deepseekBaseUrl','zhipuSearchEngine','metasoScope','yuanbaoSite','githubPrefix','googleCseId','yandexFolderId','yandexSearchType','openaiModel','openaiBaseUrl','geminiModel','geminiBaseUrl','claudeModel','claudeBaseUrl','parallelFetch']) next[id] = $(id).value.trim()
+        for (const id of ['mode','searchProfile','safeSearch','bingMarket','searxngUrl','tavilyBaseUrl','perplexityBaseUrl','perplexityModel','deepseekBaseUrl','zhipuSearchEngine','metasoScope','yuanbaoSite','githubPrefix','googleCseId','yandexFolderId','yandexSearchType','openaiModel','openaiBaseUrl','geminiModel','geminiBaseUrl','claudeModel','claudeBaseUrl','parallelFetch','fetchProTier']) next[id] = $(id).value.trim()
         const cacheMinutesValue = $('cacheMinutes').value.trim()
         next.cacheMinutes = cacheMinutesValue === '' ? '' : Number(cacheMinutesValue)
         for (const id of ['maxResults','searchBudgetMs','engineTimeoutMs','multiMaxEngines','multiMinSources','multiMaxResults','deepseekSnippetMax','deepseekSnippetBudget','deepseekMinScore']) next[id] = Number($(id).value)
