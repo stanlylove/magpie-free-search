@@ -88,15 +88,21 @@
   const $ = id => document.getElementById(id)
   const split = s => s.split(',').map(x=>x.trim()).filter(Boolean)
   const count = (id, value) => { const el = $(id); if (el) el.textContent = String(value) }
+  const preserveUnlisted = (selected, stored, visible) => {
+    if (!Array.isArray(stored)) return selected
+    const unlisted = stored.filter(id => typeof id === 'string' && id && !visible.includes(id))
+    return unlisted.length ? [...new Set([...selected, ...unlisted])] : selected
+  }
   count('badge-total', ids.length + scholar.length + keyed.length)
   count('badge-free', ids.length + scholar.length)
   count('badge-keyed', keyed.length)
   count('badge-tools', tools.length)
-  const status = (message, state = 'info') => {
-    const el = $('status')
+  const status = (id, message, state = 'info') => {
+    const el = $(id)
     el.textContent = message
     el.dataset.state = message ? state : ''
   }
+  const saveStatus = (message, state) => status('saveStatus', message, state)
   const content = $('content')
   const actions = document.querySelector('.actions')
   let scrollRaf = 0
@@ -111,7 +117,12 @@
     })
   }
   if (content) content.addEventListener('wheel', event => {
-    if (event.ctrlKey || Math.abs(event.deltaY) < Math.abs(event.deltaX)) return
+    if (event.defaultPrevented || event.ctrlKey || Math.abs(event.deltaY) < Math.abs(event.deltaX)) return
+    if (event.target instanceof HTMLTextAreaElement) {
+      const textarea = event.target
+      const remaining = event.deltaY > 0 ? textarea.scrollHeight - textarea.clientHeight - textarea.scrollTop : textarea.scrollTop
+      if (remaining > 1) return
+    }
     const max = content.scrollHeight - content.clientHeight
     if (max <= 0) return
     const delta = event.deltaMode === 1 ? event.deltaY * 16 : event.deltaMode === 2 ? event.deltaY * content.clientHeight : event.deltaY
@@ -121,6 +132,39 @@
     event.preventDefault()
     content.scrollTop = next
   }, { passive: false })
+  const tablist = document.querySelector('.settings-tabs')
+  const tabs = [...tablist.querySelectorAll('[role="tab"]')]
+  const panels = tabs.map(tab => $(tab.getAttribute('aria-controls')))
+  const selectTab = (index, focus = false) => {
+    if (tabs[index].getAttribute('aria-selected') !== 'true') {
+      tabs.forEach((tab, position) => {
+        const selected = position === index
+        tab.setAttribute('aria-selected', String(selected))
+        tab.tabIndex = selected ? 0 : -1
+        panels[position].hidden = !selected
+      })
+      content.scrollTop = 0
+      syncScrollMode()
+    }
+    if (focus) tabs[index].focus()
+  }
+  tabs.forEach((tab, index) => tab.addEventListener('click', () => selectTab(index)))
+  tablist.addEventListener('keydown', event => {
+    const index = tabs.indexOf(event.target)
+    if (index < 0 || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return
+    let next
+    switch (event.key) {
+      case 'ArrowLeft': next = (index + tabs.length - 1) % tabs.length; break
+      case 'ArrowRight': next = (index + 1) % tabs.length; break
+      case 'Home': next = 0; break
+      case 'End': next = tabs.length - 1; break
+      default: return
+    }
+    event.preventDefault()
+    selectTab(next, true)
+  })
+  tablist.hidden = false
+
   const syncExtractCli = () => {
     const cli = $('extract').value === 'cli'
     document.querySelectorAll('.extract-cli').forEach(row => { row.hidden = !cli })
@@ -184,7 +228,20 @@
   const refreshDirty = () => {
     const dirty = Boolean(cleanSnapshot) && snapshot() !== cleanSnapshot
     $('dirty').hidden = !dirty
+    $('discard').hidden = !dirty
     $('save').classList.toggle('has-changes', dirty)
+  }
+  const refreshEnabledCount = () => {
+    const enabled = $('engines').querySelectorAll('input:checked').length
+    count('enabledCount', '已启用 ' + enabled + '/' + ids.length)
+  }
+  const refreshFetchOrder = () => {
+    const order = ['直连']
+    const tier = $('fetchProTier').value
+    if (tier === 'beforeParallel') order.push('腾讯元宝 FetchPro')
+    if (['keyless', 'keyed'].includes($('parallelFetch').value)) order.push('Parallel')
+    if (tier === 'afterParallel') order.push('腾讯元宝 FetchPro')
+    $('fetchOrder').textContent = order.join(' → ')
   }
   try {
     await magpie.ready
@@ -245,7 +302,9 @@
       $('engineRotation').checked = value.engineRotation === true
       $('extraTools').checked = value.extraTools === true
       $('toolbox').checked = value.toolbox === true
+      refreshFetchOrder()
       $('engines').querySelectorAll('input').forEach(el => el.checked = (Array.isArray(value.enabled) ? value.enabled : defaults.enabled).includes(el.value))
+      refreshEnabledCount()
       $('fallbackOn').querySelectorAll('input').forEach(el => el.checked = (Array.isArray(value.fallbackOn) ? value.fallbackOn : defaults.fallbackOn).includes(el.value))
       const disabled = new Set(Array.isArray(value.disabledTools) ? value.disabledTools : defaults.disabledTools)
       $('tools').querySelectorAll('input').forEach(el => el.checked = !disabled.has(el.value))
@@ -255,22 +314,38 @@
     document.querySelectorAll('details').forEach(item => item.addEventListener('toggle', syncScrollMode))
     window.addEventListener('resize', syncScrollMode, { passive: true })
     cleanSnapshot = snapshot()
-    status('', 'info')
-    $('content').addEventListener('input', refreshDirty)
-    $('content').addEventListener('change', refreshDirty)
+    status('loadStatus', '')
+    $('save').disabled = false
+    $('reset').disabled = false
+    content.addEventListener('input', event => {
+      if (event.target.type === 'search') return
+      if ($('engines').contains(event.target)) refreshEnabledCount()
+      if (!$('save').disabled) saveStatus('')
+      refreshDirty()
+    })
     $('extract').addEventListener('change', syncExtractCli)
+    $('fetchProTier').addEventListener('change', refreshFetchOrder)
+    $('parallelFetch').addEventListener('change', refreshFetchOrder)
+    $('discard').onclick = () => {
+      render(o)
+      cleanSnapshot = snapshot()
+      $('save').focus()
+      refreshDirty()
+      saveStatus('已恢复上次保存的设置。')
+    }
     $('reset').onclick = () => {
       if ($('save').disabled) return
       render(defaults)
       refreshDirty()
-      status('已恢复表单默认值；点击「保存设置」后才会写入 Magpie。', 'info')
+      saveStatus('已恢复表单默认值；点击「保存设置」后才会写入 Magpie。')
     }
     $('save').onclick = async () => {
       if ($('save').disabled) return
       $('save').disabled = true
       $('reset').disabled = true
+      $('discard').disabled = true
       $('save').setAttribute('aria-busy', 'true')
-      status('正在保存…', 'info')
+      saveStatus('正在保存…')
       try {
         const next = { ...o }
         for (const id of ['mode','searchProfile','safeSearch','bingMarket','searxngUrl','tavilyBaseUrl','perplexityBaseUrl','perplexityModel','deepseekBaseUrl','zhipuSearchEngine','metasoScope','yuanbaoSite','githubPrefix','googleCseId','yandexFolderId','yandexSearchType','openaiModel','openaiBaseUrl','geminiModel','geminiBaseUrl','claudeModel','claudeBaseUrl','parallelFetch','fetchProTier']) next[id] = $(id).value.trim()
@@ -289,10 +364,13 @@
         next.engineRotation = $('engineRotation').checked
         next.extraTools = $('extraTools').checked
         next.toolbox = $('toolbox').checked
-        next.enabled = [...$('engines').querySelectorAll('input:checked')].map(x=>x.value)
-        next.fallbackOn = [...$('fallbackOn').querySelectorAll('input:checked')].map(x=>x.value)
-        next.disabledTools = [...$('tools').querySelectorAll('input:not(:checked)')].map(x=>x.value)
-        if (!next.enabled.length) throw new Error('请至少启用一个聚合来源')
+        const selectedEngines = [...$('engines').querySelectorAll('input:checked')].map(x=>x.value)
+        if (!selectedEngines.length) throw new Error('请至少启用一个聚合来源')
+        next.enabled = preserveUnlisted(selectedEngines, o.enabled, ids)
+        const selectedFailures = [...$('fallbackOn').querySelectorAll('input:checked')].map(x=>x.value)
+        next.fallbackOn = preserveUnlisted(selectedFailures, o.fallbackOn, defaults.fallbackOn)
+        const disabledTools = [...$('tools').querySelectorAll('input:not(:checked)')].map(x=>x.value)
+        next.disabledTools = preserveUnlisted(disabledTools, o.disabledTools, tools.map(([id]) => id))
         if ((next.cacheMinutes !== '' && (!Number.isFinite(next.cacheMinutes) || next.cacheMinutes < 0 || next.cacheMinutes > 60)) || next.maxResults < 1 || next.maxResults > 20 || next.deepseekMinScore < 0 || next.deepseekMinScore > 3) throw new Error('缓存时间、结果数量或质量分超出允许范围')
         if (!Number.isFinite(next.searchBudgetMs) || next.searchBudgetMs < 0 || next.searchBudgetMs > 120000) throw new Error('搜索总预算必须在 0–120000 毫秒之间')
         if (!Number.isFinite(next.engineTimeoutMs) || next.engineTimeoutMs < 0 || next.engineTimeoutMs > 60000) throw new Error('单引擎超时必须在 0–60000 毫秒之间')
@@ -333,21 +411,24 @@
           if (prefix.hostname === 'localhost' || prefix.hostname.endsWith('.localhost') || prefix.hostname.endsWith('.local') || prefix.hostname.endsWith('.internal') || /^(127\.|10\.|192\.168\.|169\.254\.|172\.(?:1[6-9]|2\d|3[01])\.)/i.test(prefix.hostname) || prefix.hostname === '[::1]' || prefix.hostname === '[::]') throw new Error('GitHub 前缀代理必须使用公网 https 地址')
           next.githubPrefix = `${prefix.origin}${prefix.pathname.endsWith('/') ? prefix.pathname : `${prefix.pathname}/`}`
         }
+        const savedSnapshot = snapshot()
         await magpie.options.set(next)
         Object.assign(o, next)
-        cleanSnapshot = snapshot()
+        cleanSnapshot = savedSnapshot
         refreshDirty()
-        status('已保存。请在插件列表中关闭并重新开启此插件，使工具读取新配置；启用扩展工具时会自动检查并补回本插件的 MCP 服务。', 'success')
-      } catch (error) { status('保存失败：' + (error?.message || String(error)), 'error') }
+        saveStatus('已保存。请在插件列表中关闭并重新开启「免费搜索」，使新设置生效。', 'success')
+      } catch (error) { saveStatus('保存失败：' + (error?.message || String(error)), 'error') }
       finally {
         $('save').disabled = false
         $('reset').disabled = false
+        $('discard').disabled = false
         $('save').removeAttribute('aria-busy')
+        syncScrollMode()
       }
     }
   } catch (error) {
-    status('无法加载 Magpie 设置桥接：' + (error?.message || String(error)), 'error')
-    for (const id of ['engines', 'fallbackOn', 'tools', 'keyed']) {
+    status('loadStatus', '无法加载 Magpie 设置桥接：' + (error?.message || String(error)), 'error')
+    for (const id of ['engines', 'fallbackOn', 'tools', 'keyed', 'scholar']) {
       const el = $(id)
       if (el && !el.childElementCount) el.innerHTML = '<span class="hint">设置桥接不可用，无法加载此区域。</span>'
     }

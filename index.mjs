@@ -183,7 +183,7 @@ const DEFAULTS = {
   extraTools: false,
   toolbox: false,
 }
-const UA = 'magpie-free-search-port/0.18.0 (+https://github.com/stanlylove/magpie-free-search)'
+const UA = 'magpie-free-search-port/0.19.0 (+https://github.com/stanlylove/magpie-free-search)'
 const memory = new Map(), cooling = new Map(), documents = new Map()
 // Magpie accepts JSON Schema directly. Avoid Bun's implicit network install of
 // @opencode-ai/plugin when loading an unpacked local folder (20s host deadline).
@@ -5788,7 +5788,7 @@ async function fetchPublicPage(url,o,signal) {
         await assertPublicHost(u)
         const requestTarget=new URL(githubRequestUrl(u.href,o.githubPrefix))
         if(requestTarget.href!==u.href)await assertPublicHost(requestTarget)
-    const r=await fetch(requestTarget.href,{signal:ctrl.signal,redirect:'manual',headers:{'User-Agent':'Mozilla/5.0 (compatible; MagpieFreeSearch/0.18.0; +https://github.com/stanlylove/magpie-free-search)'}})
+    const r=await fetch(requestTarget.href,{signal:ctrl.signal,redirect:'manual',headers:{'User-Agent':'Mozilla/5.0 (compatible; MagpieFreeSearch/0.19.0; +https://github.com/stanlylove/magpie-free-search)'}})
         if(r.status>=300&&r.status<400) { const location=r.headers.get('location');await discardResponse(r);if(!location)throw Error('Redirect without Location');u=safeUrl(restoreGithubUrl(new URL(location,requestTarget).href,o.githubPrefix));continue }
         if(!r.ok) { const error=Object.assign(Error(`HTTP ${r.status}${retryAfterHint(r)}`),{status:r.status,retryAfter:r.headers.get('retry-after')||''});await discardResponse(r);throw error }
         if(Number(r.headers.get('content-length')||0)>1000000) { await discardResponse(r);throw Error('Page too large') }
@@ -5856,7 +5856,7 @@ async function fetchOaText(url, o, signal) {
     for (let i = 0; i < 4; i += 1) {
       if (blocked(u.href, o)) throw Error('Domain blocked')
       await assertPublicHost(u)
-    const r = await fetch(u.href, { signal: ctrl.signal, redirect: 'manual', headers: { 'User-Agent': `Mozilla/5.0 (compatible; MagpieFreeSearch/0.18.0; +https://github.com/stanlylove/magpie-free-search)`, accept: 'text/html,application/xhtml+xml,application/xml,text/plain;q=0.8,*/*;q=0.5' } })
+    const r = await fetch(u.href, { signal: ctrl.signal, redirect: 'manual', headers: { 'User-Agent': `Mozilla/5.0 (compatible; MagpieFreeSearch/0.19.0; +https://github.com/stanlylove/magpie-free-search)`, accept: 'text/html,application/xhtml+xml,application/xml,text/plain;q=0.8,*/*;q=0.5' } })
       if (r.status >= 300 && r.status < 400) {
         const location = r.headers.get('location')
         await discardResponse(r)

@@ -1,6 +1,6 @@
 {
   "name": "magpie-free-search-port",
-  "version": "0.18.0",
+  "version": "0.19.0",
   "description": "Magpie 原生联网搜索插件：69 个独立引擎（40 个免密钥、29 个需密钥）与聚合搜索源，17 个可选扩展工具",
   "type": "module",
   "main": "./index.mjs",

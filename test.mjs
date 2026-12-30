@@ -22,7 +22,7 @@ test('Magpie 只声明 settings 面板，不注册独立插件页面', () => {
   assert.match(p.magpie.summary.zh, /29/)
   assert.ok(Buffer.byteLength(p.magpie.summary.zh, 'utf8') <= 300)
   assert.ok(p.magpie.summary.en)
-  assert.equal(p.version, '0.18.0')
+  assert.equal(p.version, '0.19.0')
   assert.equal(p.magpie.panels[0].slot, 'settings')
   assert.equal(p.magpie.panels[0].file, 'page/index.html')
   assert.equal(p.magpie.page, undefined)
@@ -55,6 +55,17 @@ test('设置页来源筛选只改变显示，滚轮到边界后联动外层', ()
   assert.match(css, /\[hidden\]\s*\{\s*display:\s*none !important/)
   assert.match(css, /\.content\.scrollable/)
   assert.match(css, /overscroll-behavior:\s*auto/)
+})
+
+test('设置分类一一关联，初次渲染只显示路由面板', () => {
+  const html = readFileSync(new URL('./page/index.html', import.meta.url), 'utf8')
+  const tabs = [...html.matchAll(/<button id="([^"]+)"[^>]*role="tab" aria-controls="([^"]+)" aria-selected="(true|false)"/g)]
+  const panels = [...html.matchAll(/<div id="([^"]+)"[^>]*role="tabpanel" aria-labelledby="([^"]+)" tabindex="0"( hidden)?>/g)]
+  const expected = ['routing', 'sources', 'results', 'fetch', 'tools']
+  assert.deepEqual(tabs.map(([, id]) => id), expected.map(name => name + '-tab'))
+  assert.deepEqual(panels.map(([, id, tab]) => [tab, id]), tabs.map(([, tab, id]) => [tab, id]))
+  assert.deepEqual(tabs.filter(([, , , selected]) => selected === 'true').map(([, id]) => id), ['routing-tab'])
+  assert.deepEqual(panels.filter(([, , , hidden]) => !hidden).map(([, id]) => id), ['routing-panel'])
 })
 
 test('许可证与 MITNC-1.1 同步且保留双方版权声明', () => {
@@ -2741,7 +2752,10 @@ test('百度识图：cardData 解析、结果映射、multipart 与 URL 安全�
 test('设置页默认不启用 360 可选来源，并提供 image_search 工具项', () => {
   const html = readFileSync(new URL('./page/index.html', import.meta.url), 'utf8')
   const js = readFileSync(new URL('./page/app.js', import.meta.url), 'utf8')
-  assert.match(html, /69 个独立搜索 API（40 个免密钥、29 个需密钥）/)
+  assert.match(html, /id="badge-total">.*独立来源/)
+  assert.match(html, /id="badge-free">.*免密钥/)
+  assert.match(html, /id="badge-keyed">.*需密钥/)
+  assert.match(js, /count\('badge-total', ids.length \+ scholar.length \+ keyed.length\)/)
   assert.match(html, /13 个长尾工具/)
   assert.match(js, /'searxng','so360-baike','so360-image','so360-news'/)
   assert.match(js, /const optIn = \['searxng','so360-baike','so360-image','so360-news','degoog','so360','baidu-html','sogou','wechat','toutiao','agy'\]/)

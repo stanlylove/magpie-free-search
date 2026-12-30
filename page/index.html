@@ -11,25 +11,27 @@
   <div id="content" class="content">
     <header class="masthead">
       <div>
-        <div class="eyebrow">MAGPIE PLUGIN · FREE SEARCH</div>
-        <h1>免费搜索 · 设置</h1>
+        <h1>免费搜索设置</h1>
+        <p class="lede">在 Magpie 的「设置 → 模型 → 联网搜索 → 搜索 API」添加 <code>magpie-free-search-port:free</code> 或独立来源，并在对应来源中配置密钥。</p>
       </div>
-      <p class="lede">69 个独立搜索 API（40 个免密钥、29 个需密钥）与 1 个聚合来源。密钥请在 Magpie 搜索 API 中填写，不要填在本页。</p>
+      <ul class="summary" aria-label="来源概览">
+        <li><strong id="badge-total">0</strong> 独立来源</li>
+        <li><strong id="badge-free">0</strong> 免密钥</li>
+        <li><strong id="badge-keyed">0</strong> 需密钥</li>
+        <li><strong id="badge-tools">0</strong> 扩展工具</li>
+      </ul>
     </header>
-    <ul class="summary" aria-label="来源概览">
-      <li><strong id="badge-total">0</strong> 独立来源</li>
-      <li><strong id="badge-free">0</strong> 免密钥</li>
-      <li><strong id="badge-keyed">0</strong> 需密钥</li>
-      <li><strong id="badge-tools">0</strong> 扩展工具</li>
-    </ul>
+    <div id="loadStatus" class="status" role="status">正在读取 Magpie 插件设置…</div>
 
-    <p class="notice">
-      <strong>接入方式：</strong>在「设置 → 模型 → 联网搜索 → 搜索 API」添加 <code>magpie-free-search-port:free</code> 或任一独立来源。
-      需密钥来源默认关闭，不进入聚合池或回退链；学术来源是独立垂直搜索，也不进入网页聚合池。保存后请关闭并重新开启插件使配置生效。
-    </p>
-    <div id="status" role="status" aria-live="polite">正在读取 Magpie 插件设置…</div>
+    <div class="settings-tabs" role="tablist" aria-label="设置分类" hidden>
+      <button id="routing-tab" type="button" role="tab" aria-controls="routing-panel" aria-selected="true">路由与回退</button>
+      <button id="sources-tab" type="button" role="tab" aria-controls="sources-panel" aria-selected="false" tabindex="-1">搜索来源</button>
+      <button id="results-tab" type="button" role="tab" aria-controls="results-panel" aria-selected="false" tabindex="-1">结果与缓存</button>
+      <button id="fetch-tab" type="button" role="tab" aria-controls="fetch-panel" aria-selected="false" tabindex="-1">网页抓取</button>
+      <button id="tools-tab" type="button" role="tab" aria-controls="tools-panel" aria-selected="false" tabindex="-1">扩展工具</button>
+    </div>
 
-    <div class="grid">
+    <div id="routing-panel" class="grid" role="tabpanel" aria-labelledby="routing-tab" tabindex="0">
       <section class="panel" aria-labelledby="route-title">
         <h2 id="route-title">搜索路由 <span class="meta">Auto / Multi</span></h2>
         <div class="row">
@@ -43,7 +45,7 @@
               <option value="searxng">SearXNG</option>
             </select>
           </div>
-          <small class="hint">Auto 按查询语言选择首选引擎；Multi 使用下方并发池。</small>
+          <small class="hint">Auto 按查询语言选择首选引擎；Multi 使用本页配置的并发池。</small>
         </div>
         <div class="row">
           <label class="label" for="searchProfile">搜索强度</label>
@@ -79,21 +81,6 @@
           <small class="hint">作用于 Bing、DuckDuckGo HTML / Lite。</small>
         </div>
         <div class="row">
-          <label class="label" for="fallback">回退优先级</label>
-          <div class="control"><input id="fallback" placeholder="bing, ddg, anysearch"></div>
-          <small class="hint">逗号分隔；留空使用默认回退链。</small>
-        </div>
-        <div class="row">
-          <label class="label" for="zhPool">中文并发池</label>
-          <div class="control"><input id="zhPool" placeholder="bing, ddg, wikipedia"></div>
-          <small class="hint">逗号分隔；Multi 处理中文查询时使用。</small>
-        </div>
-        <div class="row">
-          <label class="label" for="enPool">英文并发池</label>
-          <div class="control"><input id="enPool" placeholder="bing, ddg, ddg-lite"></div>
-          <small class="hint">逗号分隔；Multi 处理英文查询时使用。</small>
-        </div>
-        <div class="row">
           <label class="label" for="bingMarket">Bing 市场</label>
           <div class="control"><input id="bingMarket" placeholder="留空自动，例如 zh-CN"></div>
           <small class="hint">写入 mkt 与 Accept-Language；留空跟随查询语言。</small>
@@ -114,60 +101,18 @@
         </label>
       </section>
 
-      <section class="panel" aria-labelledby="result-title">
-        <h2 id="result-title">结果与缓存 <span class="meta">输出</span></h2>
-        <div class="row">
-          <label class="label" for="maxResults">每次结果数</label>
-          <div class="control"><input id="maxResults" type="number" min="1" max="20"></div>
-          <small class="hint">单个搜索 API 最多返回 1–20 条。</small>
-        </div>
-        <div class="row">
-          <label class="label" for="cacheMinutes">缓存时长</label>
-          <div class="control"><input id="cacheMinutes" type="number" min="0" max="60"></div>
-          <small class="hint">分钟；留空默认 5 分钟，0 表示关闭缓存，只存在当前插件进程内。</small>
-        </div>
-        <label class="row switch">
-          <input id="cache" type="checkbox">
-          <span class="label">
-            <strong>启用结果缓存</strong>
-            <small class="hint">关闭后忽略缓存时长，每次搜索都请求来源。</small>
-          </span>
-        </label>
-        <div class="row">
-          <label class="label" for="extract">抓取正文抽取</label>
-          <div class="control">
-            <select id="extract">
-              <option value="off">关闭（仅精简 HTML）</option>
-              <option value="simple">内置抽取（simple）</option>
-              <option value="cli">外部命令（cli）</option>
-            </select>
-          </div>
-          <small class="hint">web_fetch / research 抓取后的正文处理：simple 使用内置启发式剔除导航、侧栏、页脚与评论区；cli 将精简后的 HTML 通过 stdin 交给外部命令，命令失败时自动回退 simple 再回退原内容。</small>
-        </div>
-        <div class="row extract-cli" hidden>
-          <label class="label" for="extractCommand">抽取命令</label>
-          <div class="control"><input id="extractCommand" placeholder="trafilatura"></div>
-          <small class="hint">仅 extract 为 cli 时生效；直接执行该命令或可执行文件路径，不经过 shell。留空会直接回退内置抽取。</small>
-        </div>
-        <div class="row extract-cli" hidden>
-          <label class="label" for="extractArgs">命令参数</label>
-          <div class="control"><textarea id="extractArgs" rows="3" placeholder="--format&#10;txt"></textarea></div>
-          <small class="hint">每行一个参数，按顺序原样传给命令；空行忽略，不需要加引号。HTML 从 stdin 传入，标准输出作为正文，stderr 不进入正文。</small>
-        </div>
-        <div class="row">
-          <label class="label" for="deepseekMinScore">DeepSeek 质量分</label>
-          <div class="control"><input id="deepseekMinScore" type="number" min="0" max="3" step="0.1"></div>
-          <small class="hint">0–3，0 不过滤；1.5 以上通常视为高质量。</small>
-        </div>
-        <div class="row">
-          <label class="label" for="blockedDomains">屏蔽域名</label>
-          <div class="control"><input id="blockedDomains" placeholder="example.com, spam.test"></div>
-          <small class="hint">逗号分隔；匹配主域及其子域。</small>
-        </div>
-      </section>
-
       <section class="panel" aria-labelledby="multi-title">
-        <h2 id="multi-title">Multi 并发 <span class="meta">并发</span></h2>
+        <h2 id="multi-title">Multi 并发池</h2>
+        <div class="row">
+          <label class="label" for="zhPool">中文并发池</label>
+          <div class="control"><input id="zhPool" placeholder="bing, ddg, wikipedia"></div>
+          <small class="hint">逗号分隔；Multi 处理中文查询时使用。</small>
+        </div>
+        <div class="row">
+          <label class="label" for="enPool">英文并发池</label>
+          <div class="control"><input id="enPool" placeholder="bing, ddg, ddg-lite"></div>
+          <small class="hint">逗号分隔；Multi 处理英文查询时使用。</small>
+        </div>
         <div class="row">
           <label class="label" for="multiMaxEngines">并发引擎上限</label>
           <div class="control"><input id="multiMaxEngines" type="number" min="0" max="20"></div>
@@ -186,7 +131,12 @@
       </section>
 
       <section class="panel" aria-labelledby="fallback-title">
-        <h2 id="fallback-title">回退策略 <span class="meta">失败类别</span></h2>
+        <h2 id="fallback-title">回退策略</h2>
+        <div class="row">
+          <label class="label" for="fallback">回退优先级</label>
+          <div class="control"><input id="fallback" placeholder="bing, ddg, anysearch"></div>
+          <small class="hint">逗号分隔；留空使用默认回退链。</small>
+        </div>
         <p class="hint">勾选允许触发回退的失败类别。取消某类后，遇到该类失败会停止并显示原错误。</p>
         <div id="fallbackOn" class="checks compact"></div>
         <label class="row switch">
@@ -197,9 +147,11 @@
           </span>
         </label>
       </section>
+    </div>
 
+    <div id="sources-panel" class="grid sources-grid" role="tabpanel" aria-labelledby="sources-tab" tabindex="0" hidden>
       <section class="panel wide" aria-labelledby="engines-title">
-        <h2 id="engines-title">聚合源启用的引擎 <span class="meta">免密钥</span></h2>
+        <h2 id="engines-title">聚合来源 <span id="enabledCount" class="meta"></span></h2>
         <p class="hint">只控制免密钥聚合源。SearXNG 与 360 百科 / 图片 / 新闻默认未启用，可按需勾选；需密钥来源不会出现在此列表，请在 Magpie 搜索 API 中单独添加。</p>
         <div class="filterbar">
           <input id="engineFilter" type="search" placeholder="按名称或 ID 筛选来源" aria-label="按名称或 ID 筛选来源" autocomplete="off" spellcheck="false">
@@ -226,10 +178,25 @@
         </details>
       </section>
 
-      <section class="panel wide" aria-labelledby="engine-settings-title">
-        <h2 id="engine-settings-title">引擎专属设置 <span class="meta">低频 / 高级</span></h2>
+      <section class="panel" aria-labelledby="keyed-title">
+        <h2 id="keyed-title">需密钥来源</h2>
         <details>
-          <summary>展开实例、端点与引擎参数</summary>
+          <summary>查看 29 个需密钥来源</summary>
+          <p class="hint">在 Magpie 搜索 API 中单独添加，并在密钥字段填入自己的密钥。可能按次计费或只有有限免费额度；未配置密钥时不会发起请求。</p>
+          <div class="filterbar">
+            <input id="keyedFilter" type="search" placeholder="按名称或 ID 筛选来源" aria-label="按名称或 ID 筛选需密钥来源" autocomplete="off" spellcheck="false">
+            <button id="keyedFilterClear" class="filter-clear" type="button" hidden>清除筛选</button>
+            <span id="keyedFilterCount" class="filter-count" aria-live="polite"></span>
+          </div>
+          <div id="keyed" class="keyed"></div>
+          <p id="keyedFilterEmpty" class="hint filter-empty" hidden>没有匹配的来源。筛选只影响显示，不改变 Magpie 搜索 API 配置。</p>
+        </details>
+      </section>
+
+      <section class="panel wide engine-settings" aria-labelledby="engine-settings-title">
+        <h2 id="engine-settings-title">引擎参数</h2>
+        <details>
+          <summary>自建实例与 GitHub 代理</summary>
           <div class="row">
             <label class="label" for="githubPrefix">GitHub 前缀代理</label>
             <div class="control"><input id="githubPrefix" placeholder="https://gh-proxy.org/"></div>
@@ -245,6 +212,9 @@
             <div class="control"><input id="degoogInstances" placeholder="https://degoog.example, https://degoog2.example"></div>
             <small class="hint">自建 Degoog 实例地址，多个用逗号分隔；按顺序轮询，失败时切换下一个。启用 Degoog 来源前必须至少填写一个。</small>
           </div>
+        </details>
+        <details>
+          <summary>Google 与 Yandex</summary>
           <div class="row">
             <label class="label" for="googleCseId">Google CSE ID</label>
             <div class="control"><input id="googleCseId" placeholder="Programmable Search Engine ID"></div>
@@ -270,6 +240,9 @@
             </div>
             <small class="hint">对应 Yandex 的 searchType；auto 由查询语言自动判断。</small>
           </div>
+        </details>
+        <details>
+          <summary>OpenAI、Gemini 与 Claude</summary>
           <div class="row">
             <label class="label" for="openaiModel">OpenAI 模型</label>
             <div class="control"><input id="openaiModel" placeholder="留空使用默认模型"></div>
@@ -300,28 +273,9 @@
             <div class="control"><input id="claudeBaseUrl" placeholder="留空使用官方端点"></div>
             <small class="hint">兼容网关地址；自动补全 /messages，拒绝带凭据的地址。</small>
           </div>
-          <div class="row">
-            <label class="label" for="parallelFetch">Parallel 抓取</label>
-            <div class="control">
-              <select id="parallelFetch">
-                <option value="off">off · 关闭</option>
-                <option value="keyless">keyless · 免密钥</option>
-                <option value="keyed">keyed · 使用 PARALLEL_API_KEY</option>
-              </select>
-            </div>
-            <small class="hint">默认关闭。开启后，公开网页抓取失败时回退到 Parallel；只发送无查询参数、无凭据的公网 URL，直连 401/407 不回退。keyed 模式从插件进程环境变量 <code>PARALLEL_API_KEY</code> 读取密钥，不保存在本页。</small>
-          </div>
-          <div class="row">
-            <label class="label" for="fetchProTier">腾讯元宝 FetchPro</label>
-            <div class="control">
-              <select id="fetchProTier">
-                <option value="off">off · 关闭</option>
-                <option value="beforeParallel">beforeParallel · 先于 Parallel</option>
-                <option value="afterParallel">afterParallel · Parallel 失败后</option>
-              </select>
-            </div>
-            <small class="hint">默认关闭。上游 1.7.x 的 FetchPro 抓取层：可渲染 JS 页面、解析 ≤30MB PDF；按成功请求计费（5 元 / 1000 次）。读取插件进程环境变量 <code>TENCENTCLOUD_WSA_APIKEY</code>（与「腾讯元宝搜索」同一密钥），不保存在本页；未配置密钥时该档自动跳过。</small>
-          </div>
+        </details>
+        <details>
+          <summary>Tavily、DeepSeek 与 Perplexity</summary>
           <div class="row">
             <label class="label" for="tavilyBaseUrl">Tavily 端点</label>
             <div class="control"><input id="tavilyBaseUrl" placeholder="留空使用官方端点"></div>
@@ -342,6 +296,19 @@
             <div class="control"><input id="perplexityModel" placeholder="sonar"></div>
             <small class="hint">留空使用 sonar；自定义网关可填其模型名。</small>
           </div>
+          <div class="row">
+            <label class="label" for="deepseekSnippetMax">摘要单条上限</label>
+            <div class="control"><input id="deepseekSnippetMax" type="number" min="0" max="10000"></div>
+            <small class="hint">字符；默认 600，0 表示不截断。</small>
+          </div>
+          <div class="row">
+            <label class="label" for="deepseekSnippetBudget">摘要总预算</label>
+            <div class="control"><input id="deepseekSnippetBudget" type="number" min="0" max="100000"></div>
+            <small class="hint">字符；默认 0 表示不限制，例如 12000 会按条分配。</small>
+          </div>
+        </details>
+        <details>
+          <summary>智谱、秘塔与腾讯元宝</summary>
           <div class="row">
             <label class="label" for="zhipuSearchEngine">智谱档位</label>
             <div class="control">
@@ -381,34 +348,102 @@
             <div class="control"><input id="yuanbaoSite" placeholder="例如 qq.com；留空搜索全网"></div>
             <small class="hint">只对腾讯元宝搜索生效，填写主域名即可。</small>
           </div>
-          <div class="row">
-            <label class="label" for="deepseekSnippetMax">摘要单条上限</label>
-            <div class="control"><input id="deepseekSnippetMax" type="number" min="0" max="10000"></div>
-            <small class="hint">字符；默认 600，0 表示不截断。</small>
-          </div>
-          <div class="row">
-            <label class="label" for="deepseekSnippetBudget">摘要总预算</label>
-            <div class="control"><input id="deepseekSnippetBudget" type="number" min="0" max="100000"></div>
-            <small class="hint">字符；默认 0 表示不限制，例如 12000 会按条分配。</small>
-          </div>
         </details>
       </section>
 
-      <section class="panel keyed-panel" aria-labelledby="keyed-title">
-        <h2 id="keyed-title">需密钥独立 API <span class="meta">默认关闭</span></h2>
-        <details>
-          <summary>查看 29 个需密钥来源</summary>
-          <p class="hint">在 Magpie 搜索 API 中单独添加，并在密钥字段填入自己的密钥。可能按次计费或只有有限免费额度；未配置密钥时不会发起请求。</p>
-          <div class="filterbar">
-            <input id="keyedFilter" type="search" placeholder="按名称或 ID 筛选来源" aria-label="按名称或 ID 筛选需密钥来源" autocomplete="off" spellcheck="false">
-            <button id="keyedFilterClear" class="filter-clear" type="button" hidden>清除筛选</button>
-            <span id="keyedFilterCount" class="filter-count" aria-live="polite"></span>
-          </div>
-          <div id="keyed" class="keyed"></div>
-          <p id="keyedFilterEmpty" class="hint filter-empty" hidden>没有匹配的来源。筛选只影响显示，不改变 Magpie 搜索 API 配置。</p>
-        </details>
-      </section>
+    </div>
 
+    <div id="results-panel" class="grid" role="tabpanel" aria-labelledby="results-tab" tabindex="0" hidden>
+      <section class="panel" aria-labelledby="result-title">
+        <h2 id="result-title">搜索结果</h2>
+        <div class="row">
+          <label class="label" for="maxResults">每次结果数</label>
+          <div class="control"><input id="maxResults" type="number" min="1" max="20"></div>
+          <small class="hint">单个搜索 API 最多返回 1–20 条。</small>
+        </div>
+        <div class="row">
+          <label class="label" for="deepseekMinScore">DeepSeek 质量分</label>
+          <div class="control"><input id="deepseekMinScore" type="number" min="0" max="3" step="0.1"></div>
+          <small class="hint">0–3，0 不过滤；1.5 以上通常视为高质量。</small>
+        </div>
+        <div class="row">
+          <label class="label" for="blockedDomains">屏蔽域名</label>
+          <div class="control"><input id="blockedDomains" placeholder="example.com, spam.test"></div>
+          <small class="hint">逗号分隔；匹配主域及其子域。</small>
+        </div>
+      </section>
+      <section class="panel" aria-labelledby="cache-title">
+        <h2 id="cache-title">进程内缓存</h2>
+        <label class="row switch">
+          <input id="cache" type="checkbox">
+          <span class="label">
+            <strong>启用结果缓存</strong>
+            <small class="hint">关闭后忽略缓存时长，每次搜索都请求来源。</small>
+          </span>
+        </label>
+        <div class="row">
+          <label class="label" for="cacheMinutes">缓存时长</label>
+          <div class="control"><input id="cacheMinutes" type="number" min="0" max="60"></div>
+          <small class="hint">分钟；留空默认 5 分钟，0 表示关闭缓存。</small>
+        </div>
+      </section>
+    </div>
+
+    <div id="fetch-panel" class="grid" role="tabpanel" aria-labelledby="fetch-tab" tabindex="0" hidden>
+      <section class="panel" aria-labelledby="extract-title">
+        <h2 id="extract-title">正文抽取</h2>
+        <div class="row">
+          <label class="label" for="extract">抽取方式</label>
+          <div class="control">
+            <select id="extract">
+              <option value="off">关闭（仅精简 HTML）</option>
+              <option value="simple">内置抽取（simple）</option>
+              <option value="cli">外部命令（cli）</option>
+            </select>
+          </div>
+          <small class="hint">适用于 web_fetch / research。内置抽取会剔除导航、侧栏、页脚与评论区。外部命令失败时先回退内置抽取，再保留原内容。</small>
+        </div>
+        <div class="row extract-cli" hidden>
+          <label class="label" for="extractCommand">抽取命令</label>
+          <div class="control"><input id="extractCommand" placeholder="trafilatura"></div>
+          <small class="hint">直接执行命令或可执行文件路径，不经过 shell。留空使用内置抽取。</small>
+        </div>
+        <div class="row extract-cli" hidden>
+          <label class="label" for="extractArgs">命令参数</label>
+          <div class="control"><textarea id="extractArgs" rows="3" placeholder="--format&#10;txt"></textarea></div>
+          <small class="hint">每行一个参数，空行忽略。HTML 从 stdin 传入，标准输出作为正文。</small>
+        </div>
+      </section>
+      <section class="panel" aria-labelledby="fetch-fallback-title">
+        <h2 id="fetch-fallback-title">抓取回退</h2>
+        <p class="hint">尝试顺序：<strong id="fetchOrder" aria-live="polite">直连</strong>。后续档位仅在前一档需要回退且自身条件满足时尝试。</p>
+        <div class="row">
+          <label class="label" for="parallelFetch">Parallel 抓取</label>
+          <div class="control">
+            <select id="parallelFetch">
+              <option value="off">off · 关闭</option>
+              <option value="keyless">keyless · 免密钥</option>
+              <option value="keyed">keyed · 使用 PARALLEL_API_KEY</option>
+            </select>
+          </div>
+          <small class="hint">默认关闭。开启后，公开网页抓取失败时回退到 Parallel；只发送无查询参数、无凭据的公网 URL，直连 401/407 不回退。keyed 模式使用插件进程的 <code>PARALLEL_API_KEY</code>。</small>
+        </div>
+        <div class="row">
+          <label class="label" for="fetchProTier">腾讯元宝 FetchPro</label>
+          <div class="control">
+            <select id="fetchProTier">
+              <option value="off">off · 关闭</option>
+              <option value="beforeParallel">beforeParallel · 先于 Parallel</option>
+              <option value="afterParallel">afterParallel · Parallel 失败后</option>
+            </select>
+          </div>
+          <small class="hint">默认关闭。可渲染 JS 页面、解析 ≤30MB PDF，按成功请求计费。使用插件进程的 <code>TENCENTCLOUD_WSA_APIKEY</code>，缺少密钥时跳过。</small>
+        </div>
+        <p class="hint">网页抓取拒绝本地与私有地址。搜索结果和抓取正文都来自外部来源。</p>
+      </section>
+    </div>
+
+    <div id="tools-panel" class="grid" role="tabpanel" aria-labelledby="tools-tab" tabindex="0" hidden>
       <section class="panel" aria-labelledby="tools-title">
         <h2 id="tools-title">扩展工具 <span class="meta">默认关闭</span></h2>
         <label class="row switch">
@@ -447,10 +482,16 @@
   </div>
 
   <div class="actions">
-    <p class="foot">搜索结果与抓取内容均为不可信外部数据；网页抓取拒绝本地和私有地址。</p>
-    <span id="dirty" class="dirty" hidden>有未保存的更改</span>
-    <button id="reset" type="button">恢复默认值</button>
-    <button id="save" type="button">保存设置</button>
+    <div class="action-copy">
+      <div id="saveStatus" class="status" role="status"></div>
+      <p class="foot">设置保存后，重新开启插件即可生效。</p>
+    </div>
+    <div class="action-buttons">
+      <span id="dirty" class="dirty" hidden>有未保存的更改</span>
+      <button id="reset" type="button" disabled>恢复默认值</button>
+      <button id="discard" type="button" hidden>撤销更改</button>
+      <button id="save" type="button" disabled>保存设置</button>
+    </div>
   </div>
 </main>
 <script src="_magpie/bridge.js"></script>
