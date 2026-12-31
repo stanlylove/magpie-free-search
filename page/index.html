@@ -78,12 +78,12 @@
               <option value="off">关闭</option>
             </select>
           </div>
-          <small class="hint">作用于 Bing、DuckDuckGo HTML / Lite。</small>
+          <small class="hint">作用于 Bing、DuckDuckGo HTML / Lite、Google CSE 与 Yandex。</small>
         </div>
         <div class="row">
           <label class="label" for="bingMarket">Bing 市场</label>
           <div class="control"><input id="bingMarket" placeholder="留空自动，例如 zh-CN"></div>
-          <small class="hint">写入 mkt 与 Accept-Language；留空跟随查询语言。</small>
+          <small class="hint">写入 mkt 与 Accept-Language；留空由 Bing 按访问地区自动判断。</small>
         </div>
         <label class="row switch">
           <input id="keylessFirst" type="checkbox">
@@ -135,7 +135,7 @@
         <div class="row">
           <label class="label" for="fallback">回退优先级</label>
           <div class="control"><input id="fallback" placeholder="bing, ddg, anysearch"></div>
-          <small class="hint">逗号分隔；留空使用默认回退链。</small>
+          <small class="hint">逗号分隔；留空使用默认回退链。仅对已启用的聚合来源生效。</small>
         </div>
         <p class="hint">勾选允许触发回退的失败类别。取消某类后，遇到该类失败会停止并显示原错误。</p>
         <div id="fallbackOn" class="checks compact"></div>
@@ -210,7 +210,7 @@
           <div class="row">
             <label class="label" for="degoogInstances">Degoog 实例</label>
             <div class="control"><input id="degoogInstances" placeholder="https://degoog.example, https://degoog2.example"></div>
-            <small class="hint">自建 Degoog 实例地址，多个用逗号分隔；按顺序轮询，失败时切换下一个。启用 Degoog 来源前必须至少填写一个。</small>
+            <small class="hint">自建 Degoog 实例地址，多个用逗号分隔；按顺序尝试，失败时切换下一个。启用 Degoog 来源前必须至少填写一个。</small>
           </div>
         </details>
         <details>
@@ -364,7 +364,7 @@
         <div class="row">
           <label class="label" for="deepseekMinScore">DeepSeek 质量分</label>
           <div class="control"><input id="deepseekMinScore" type="number" min="0" max="3" step="0.1"></div>
-          <small class="hint">0–3，0 不过滤；1.5 以上通常视为高质量。</small>
+          <small class="hint">仅对 DeepSeek 原生搜索生效；0–3，0 不过滤，1.5 以上通常视为高质量。</small>
         </div>
         <div class="row">
           <label class="label" for="blockedDomains">屏蔽域名</label>

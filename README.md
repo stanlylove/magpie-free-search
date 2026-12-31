@@ -2,7 +2,7 @@
 
 通过 Magpie 原生 `search` hook 注册 **71 个独立搜索来源**和 **1 个聚合来源**，共 **72 个搜索入口**；另有 10 个平台来源与 30 个领域垂直来源通过 `platform_search` / `domain_search` 调用。无需为 Agent 配置 MCP，也不会改写 Magpie 已有的搜索设置。
 
-当前版本：`0.20.0`。最近核对并适配的上游版本：[`DDDMUC/dsh-free-search` `1.7.10`](https://github.com/DDDMUC/dsh-free-search/releases/tag/v1.7.10)（发布提交 `5b2df00`），检查范围 `1.7.8`–`1.7.10`；`1.7.9` 之后未见新的可移植运行时代码。完整变更与上游同步范围见 [`CHANGELOG.md`](CHANGELOG.md)。
+当前版本：`0.20.1`。最近核对并适配的上游版本：[`DDDMUC/dsh-free-search` `1.7.10`](https://github.com/DDDMUC/dsh-free-search/releases/tag/v1.7.10)（发布提交 `5b2df00`），检查范围 `1.7.8`–`1.7.10`；`1.7.9` 之后未见新的可移植运行时代码。完整变更与上游同步范围见 [`CHANGELOG.md`](CHANGELOG.md)。
 
 ## 功能概览
 
@@ -200,7 +200,7 @@ node --check page/app.js
 node --test test.mjs
 ```
 
-当前 201 项离线测试全部通过。测试使用 mock `fetch`，不会消耗真实供应商额度；MCP 自检测试使用临时目录，不写真实 Magpie 配置。
+当前 202 项离线测试全部通过。测试使用 mock `fetch`，不会消耗真实供应商额度；MCP 自检测试使用临时目录，不写真实 Magpie 配置。
 
 ## 故障排查
 
@@ -223,14 +223,24 @@ Magpie 通过 GitHub topic `magpie-plugin` 和 `package.json` 的 `keywords` 发
 
 ### 上游同步范围
 
-已移植并在 Magpie 中独立运行的部分：HTML SERP 家族、Degoog / Google CSE / Yandex / DeepSeek 官方 / 知乎 / OpenAI / Gemini / Claude / Antigravity、`local_html_search`、`parallel_fetch` 与可选的 Parallel 回退、10 个平台来源、30 个领域垂直来源（含 `1.7.8` 新增的 `context7`）、结果不确定性标注、`scholar` 三层合并与全文目标顺序、Evidence 摘要、Cloudflare/WAF 挑战页与未渲染空壳识别、腾讯元宝 FetchPro 与 SearchPro 参数、Reddit OAuth 与 `site:reddit.com` 降级、番剧截图子意图、`bocha` 与 `linkup` 两个需密钥来源（`1.7.8`），以及 Exa 免密钥 MCP 的 `dynamicHighlights` 与 HTTP 200 限流识别（`cce51a6`，`1.7.9` 之后）。
+对照基线：上游 `DDDMUC/dsh-free-search` `1.7.10`（发布提交 `5b2df00`）；检查范围 `1.7.8`–`1.7.10` 及 `master` 到 `cc53582`。
 
-上游 `1.7.8`–`1.7.10` 及 `master` 到 `cc53582` 中未移植的部分：
+#### 已移植
 
-- DSH 设置页相关：`deepseekToolsApiKey` 状态/聚焦修复、`context7ApiKey` 设置页输入框、总来源计数卡片、`dshfs-dataGrid` 等 UI 调整；Magpie 设置页有自己的表单与计数。
-- 上游 `lib/proxy.js` 的 Windows 系统代理自动探测：依赖 Node 原生 `http`/`https` 代理隧道，Magpie 插件直接使用宿主 `fetch`；引入会与宿主代理机制冲突。
-- `scholar_fulltext` 的 `allowFakeIpCidrs` 透传：Magpie 版本不解析 PDF，也没有域名/IP 白名单配置项。
-- `1.7.9` 方向的 DSH 会话与提示词能力：`session_switch` 首轮静音提示、`prompt` 的影子段与提醒、`specstream` / `tapline` 扩展包化、`turn_budget_guard`、`web_access_guard`、`mcp_server` pre-uninstall 恢复、DSH React 设置页与右栏研究报告菜单。这些依赖 DSH 会话、工作区、凭据中心或私有 UI，Magpie 插件没有对应 API；`specstream` / `tapline` 在 Magpie 中继续内置。
-- `1.7.10`（`5b2df00`）发布提交：只调整版本号、源计数徽章与 README，未含运行时代码改动。
-- `1.7.9` 之后 `cc53582` 的 i18n 文案调整：仅影响 DSH 首轮静音确认弹窗。
-- 许可证差异：上游自 `1.3.7` 起为 `MITNC-1.0`，本仓库保持 `MITNC-1.1`，未引入 `1.3.7+` 的新代码；再分发时请遵守两份许可证的兼容性要求。
+- **搜索来源**：HTML SERP 家族（百度网页、360 搜索、搜狗、微信文章、今日头条）、Degoog、Google CSE、Yandex、DeepSeek 官方、知乎（全网 / 站内）、OpenAI、Gemini、Claude、Antigravity（`agy`）；`1.7.8` 新增的需密钥来源 `bocha`、`linkup`。
+- **工具与垂直来源**：`local_html_search`、`parallel_fetch` 与可选的 Parallel 回退；`platform_search` 的 10 个平台来源；`domain_search` 的 30 个免密钥垂直来源（含 `1.7.8` 的 `context7`）。
+- **结果、抓取与稳定性**：结果不确定性标注、`scholar` 三层合并与全文目标顺序、Evidence 摘要、Cloudflare/WAF 挑战页与未渲染空壳识别、腾讯元宝 FetchPro 与 SearchPro 参数、Reddit OAuth 与 `site:reddit.com` 降级、番剧截图子意图；Exa 免密钥 MCP 的 `dynamicHighlights` 与 HTTP 200 限流识别（`cce51a6`，`1.7.9` 之后）。
+
+#### 未移植
+
+| 上游功能 | 未移植原因 |
+| --- | --- |
+| DSH 设置页 UI：`deepseekToolsApiKey` 状态 / 聚焦、`context7ApiKey` 输入框、总来源计数卡片、`dshfs-dataGrid` 等 | 依赖 DSH React 设置页；Magpie 有独立设置页、来源筛选与计数。 |
+| `lib/proxy.js` 的 Windows 系统代理自动探测（`76fa166`） | 依赖 Node 原生 `http`/`https` 代理隧道；Magpie 插件走宿主 `fetch`，自行接管会与宿主代理冲突。 |
+| `scholar_fulltext` 的 `allowFakeIpCidrs` 透传（`906c858`） | Magpie 版不解析 PDF，也没有 CIDR 白名单配置。 |
+| DSH 会话与提示词能力：`session_switch` 首轮静音提示、`prompt` 影子段与提醒、`turn_budget_guard`、`web_access_guard`、`mcp_server` pre-uninstall 恢复、DSH React 设置页、右栏研究报告菜单 | 依赖 DSH 会话、工作区、凭据中心或私有 UI，Magpie 没有对应 API。 |
+| `specstream` / `tapline` 扩展包化 | 依赖上游 npm 扩展安装机制；Magpie 版将两者内置为独立引擎，不执行第三方代码。 |
+| 浏览器 / Moli 无头抓取层、`ask_user_question`、`tools/post-execute`（`parallelFetch` 的 `ask` 档）、多密钥轮换 `quotaKeyFailover`、Deep Research v2、活动面板与 payload 存储、会话级 `sessionEnginePolicy`、`/free-search-engine` 命令 | 依赖 DSH 宿主 API 或插件钩子；Magpie 仅使用内置抓取回退（Parallel / FetchPro）与单密钥运行。 |
+| `1.7.10` 发布提交（`5b2df00`）与 `cc53582` 的 i18n 文案 | 前者只改版本号、来源计数徽章与 README；后者仅影响 DSH 首轮静音确认弹窗，无运行时功能。 |
+
+> 许可证差异：上游自 `1.3.7` 起使用 `MITNC-1.0`，本仓库保持 `MITNC-1.1` 并保留双方版权声明；再分发或衍生时请遵守两份许可证的兼容性要求。

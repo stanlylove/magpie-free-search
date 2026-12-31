@@ -2,6 +2,19 @@
 
 本项目的插件版本、Git 标签和 GitHub Release 使用同一个版本号。每条记录同时标注本次同步的上游 `DDDMUC/dsh-free-search` 版本与提交，便于核对移植范围。
 
+## 0.20.1 — 2026-12-31
+
+上游对照：`DDDMUC/dsh-free-search` `1.7.10`（发布提交 `5b2df00`）；本次无新的上游提交，基线保持不变。
+
+### 修复
+
+- 设置项审计：设置页控件、`page/app.js` 默认值与 `index.mjs` 的 `DEFAULTS` 52 项一一对应，未发现需要剔除的不可实现选项。
+- `cfg()` 补齐 `mode` / `safeSearch` 白名单归一化，空 `fallback` 回落默认回退链，与设置页说明一致。
+- 修正设置页提示：`safeSearch` 作用范围（Bing、DuckDuckGo HTML / Lite、Google CSE、Yandex）、`bingMarket` 留空行为、`degoogInstances` 顺序尝试、`deepseekMinScore` 仅对 DeepSeek 原生搜索生效。
+- 重写 README「上游同步范围」，按「已移植 / 未移植」分类并为未移植项给出原因。
+- 新增设置项一致性回归测试，离线测试 201 → 202。
+- `package.json` 版本、UA（`magpie-free-search-port/0.20.1` 与 `MagpieFreeSearch/0.20.1`）、测试断言与 README 版本号同步到 `0.20.1`。
+
 ## 0.20.0 — 2026-12-31
 
 上游对照：`DDDMUC/dsh-free-search` `1.7.10`（发布提交 `5b2df00`），检查范围 `1.7.8`–`1.7.10` 及 `master` 到 `cc53582`。`1.7.9` 之后未见新的可移植运行时代码：`1.7.10` 发布提交本身只调整版本号、源计数徽章与 README。

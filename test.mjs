@@ -22,7 +22,7 @@ test('Magpie 只声明 settings 面板，不注册独立插件页面', () => {
   assert.match(p.magpie.summary.zh, /31/)
   assert.ok(Buffer.byteLength(p.magpie.summary.zh, 'utf8') <= 300)
   assert.ok(p.magpie.summary.en)
-  assert.equal(p.version, '0.20.0')
+  assert.equal(p.version, '0.20.1')
   assert.equal(p.magpie.panels[0].slot, 'settings')
   assert.equal(p.magpie.panels[0].file, 'page/index.html')
   assert.equal(p.magpie.page, undefined)
@@ -1933,6 +1933,24 @@ test('结果质量门控默认关闭；开启后跳过低质引擎继续回退',
     assert.equal(r.meta.quality.level, 'high')
     assert.equal(r.meta.degraded, true)
   })
+})
+
+test('设置项完整对齐：页面控件、默认值与运行时配置一一对应', () => {
+  const html = readFileSync(new URL('./page/index.html', import.meta.url), 'utf8')
+  const js = readFileSync(new URL('./page/app.js', import.meta.url), 'utf8')
+  const src = readFileSync(new URL('./index.mjs', import.meta.url), 'utf8')
+  const filters = new Set(['engineFilter', 'keyedFilter', 'scholarFilter'])
+  const controls = [...html.matchAll(/<(?:input|select|textarea)\b[^>]*\bid="([^"]+)"/g)].map(m => m[1]).filter(id => !filters.has(id))
+  const dynamic = ['enabled', 'fallbackOn', 'disabledTools']
+  const defaultKeys = [...src.match(/const DEFAULTS = \{([\s\S]*?)\n\}/)[1].matchAll(/^\s{2}([A-Za-z0-9_]+):/gm)].map(m => m[1])
+  const appKeys = [...js.match(/const defaults = \{([\s\S]*?)\n  \}/)[1].matchAll(/^\s{4}([A-Za-z0-9_]+):/gm)].map(m => m[1])
+  assert.deepEqual([...new Set([...controls, ...dynamic])].sort(), [...defaultKeys].sort())
+  assert.deepEqual([...appKeys].sort(), [...defaultKeys].sort())
+  assert.equal(internals.cfg({ mode: 'nonexistent' }).mode, 'auto')
+  assert.equal(internals.cfg({ mode: 'npm' }).mode, 'npm')
+  assert.equal(internals.cfg({ safeSearch: 'bogus' }).safeSearch, 'moderate')
+  assert.equal(internals.cfg({ safeSearch: 'strict' }).safeSearch, 'strict')
+  assert.deepEqual(internals.cfg({ fallback: [] }).fallback, ['bing', 'ddg', 'ddg-lite', 'anysearch', 'tavily', 'you', 'wikipedia'])
 })
 
 test('设置页空缓存时长保持留空默认，结果上限提示与保存校验一致', () => {
