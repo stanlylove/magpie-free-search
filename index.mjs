@@ -11,7 +11,7 @@ import { basename, delimiter, dirname, extname, join, relative as relativePath, 
 // Independent Magpie/OpenCode implementation inspired by dsh-free-search (MITNC-1.1).
 // Options are supplied through magpie plugin options or the bundled settings page.
 const FREE_ENGINES = ['bing', 'ddg', 'ddg-lite', 'searxng', 'so360-baike', 'so360-image', 'so360-news', 'wikipedia', 'github', 'hackernews', 'npm', 'pypi', 'hex', 'openlibrary', 'crossref', 'arxiv', 'openalex', 's2', 'pubmed', 'europepmc', 'dblp', 'zenodo', 'doaj', 'chinaxiv', 'openaire', 'scholar', 'anysearch', 'tavily', 'firecrawl', 'you', 'exa', 'parallel', 'keenable', 'degoog', 'baidu-html', 'so360', 'sogou', 'wechat', 'toutiao', 'agy']
-const KEY_ENGINES = ['brave', 'zhipu', 'serpbase', 'serper', 'serply', 'outcrawl', 'specstream', 'tapline', 'searchapi', 'serpapi', 'deepseek-tools', 'perplexity', 'tinyfish', 'jina', 'baidu', 'doubao', 'kimi', 'aliyun', 'metaso', 'yuanbao', 'webz', 'google', 'yandex', 'deepseek-official', 'zhihu-global', 'zhihu-site', 'openai', 'gemini', 'claude']
+const KEY_ENGINES = ['brave', 'zhipu', 'serpbase', 'serper', 'serply', 'outcrawl', 'specstream', 'tapline', 'searchapi', 'serpapi', 'deepseek-tools', 'perplexity', 'tinyfish', 'jina', 'baidu', 'doubao', 'kimi', 'aliyun', 'metaso', 'yuanbao', 'webz', 'google', 'yandex', 'deepseek-official', 'zhihu-global', 'zhihu-site', 'openai', 'gemini', 'claude', 'bocha', 'linkup']
 const ENGINES = [...FREE_ENGINES, ...KEY_ENGINES]
 // Scholarly verticals are independent search APIs. They are deliberately kept
 // out of the general web pool: one query must not fan out to ten rate-limited
@@ -24,7 +24,7 @@ const SCHOLAR_WEIGHTS = { openalex: 1, crossref: 0.95, s2: 0.95, arxiv: 0.85, pu
 // Engines that actually honour the timeRange filter (upstream 1.6.3). Used only
 // for tiering when engineRotation is enabled, so rotation never promotes a
 // non-time-capable engine ahead of one that can filter by date.
-const TIME_ENGINES = new Set(['bing', 'ddg', 'ddg-lite', 'searxng', 'degoog', 'so360', 'sogou', 'tapline', 'tavily', 'exa', 'keenable', 'firecrawl', 'google', 'parallel', 'serper', 'zhipu', 'yuanbao', 'searchapi', 'serpapi', 'doubao', 'deepseek-tools', 'zhihu-global'])
+const TIME_ENGINES = new Set(['bing', 'ddg', 'ddg-lite', 'searxng', 'degoog', 'so360', 'sogou', 'tapline', 'tavily', 'exa', 'keenable', 'firecrawl', 'google', 'parallel', 'serper', 'zhipu', 'yuanbao', 'searchapi', 'serpapi', 'doubao', 'deepseek-tools', 'zhihu-global', 'bocha', 'linkup'])
 const AGGREGATE_ENGINES = FREE_ENGINES.filter(e => !ACADEMIC_ENGINES.includes(e))
 const REQUIRED_KEY = new Set(KEY_ENGINES)
 const OPTIONAL_KEY_ENGINES = new Set(['anysearch', 'tavily', 'firecrawl', 'you', 'exa', 'parallel', 'keenable', 'degoog'])
@@ -126,9 +126,9 @@ const ENGINE_TIMEOUT_AUTO_MAX_MS = 10000
 const ATTEMPT_TIMEOUT_COOLDOWN_MS = 60000
 const MULTI_RESULTS_DEFAULT = 20
 const MULTI_RESULTS_MAX = 100
-const NAMES = {bing:'Bing',ddg:'DuckDuckGo', 'ddg-lite':'DuckDuckGo Lite',searxng:'SearXNG',degoog:'Degoog · 自建聚合','baidu-html':'百度网页',so360:'360 搜索','so360-baike':'360 百科','so360-image':'360 图片','so360-news':'360 新闻',sogou:'搜狗',wechat:'微信文章 · 搜狗',toutiao:'今日头条',agy:'Antigravity · agy',wikipedia:'Wikipedia',github:'GitHub',hackernews:'Hacker News',npm:'npm',pypi:'PyPI',hex:'Hex.pm',openlibrary:'Open Library',crossref:'Crossref',arxiv:'arXiv',openalex:'OpenAlex',s2:'Semantic Scholar',pubmed:'PubMed',europepmc:'Europe PMC',dblp:'dblp',zenodo:'Zenodo',doaj:'DOAJ',chinaxiv:'ChinaXiv',openaire:'OpenAIRE',scholar:'学术聚合 Scholar',anysearch:'AnySearch',tavily:'Tavily',firecrawl:'Firecrawl',you:'You.com',exa:'Exa',parallel:'Parallel',keenable:'Keenable',brave:'Brave Search',zhipu:'智谱 Web Search',serpbase:'SerpBase',serper:'Serper',serply:'Serply',outcrawl:'Outcrawl',specstream:'SpecStream',tapline:'Tapline',searchapi:'SearchApi',serpapi:'SerpApi', 'deepseek-tools':'DeepSeek 原生搜索','deepseek-official':'DeepSeek 官方搜索',perplexity:'Perplexity',tinyfish:'TinyFish',jina:'Jina Search',baidu:'百度千帆 AI 搜索',doubao:'豆包联网搜索',kimi:'Kimi 联网搜索',aliyun:'阿里云百炼搜索',metaso:'秘塔搜索',yuanbao:'腾讯元宝搜索',webz:'Webz.io 新闻搜索',google:'Google · 自定义搜索',yandex:'Yandex · 搜索 API','zhihu-global':'知乎 · 全网','zhihu-site':'知乎 · 站内',openai:'OpenAI · 模型内置',gemini:'Gemini · 模型内置',claude:'Claude · 模型内置'}
+const NAMES = {bing:'Bing',ddg:'DuckDuckGo', 'ddg-lite':'DuckDuckGo Lite',searxng:'SearXNG',degoog:'Degoog · 自建聚合','baidu-html':'百度网页',so360:'360 搜索','so360-baike':'360 百科','so360-image':'360 图片','so360-news':'360 新闻',sogou:'搜狗',wechat:'微信文章 · 搜狗',toutiao:'今日头条',agy:'Antigravity · agy',wikipedia:'Wikipedia',github:'GitHub',hackernews:'Hacker News',npm:'npm',pypi:'PyPI',hex:'Hex.pm',openlibrary:'Open Library',crossref:'Crossref',arxiv:'arXiv',openalex:'OpenAlex',s2:'Semantic Scholar',pubmed:'PubMed',europepmc:'Europe PMC',dblp:'dblp',zenodo:'Zenodo',doaj:'DOAJ',chinaxiv:'ChinaXiv',openaire:'OpenAIRE',scholar:'学术聚合 Scholar',anysearch:'AnySearch',tavily:'Tavily',firecrawl:'Firecrawl',you:'You.com',exa:'Exa',parallel:'Parallel',keenable:'Keenable',brave:'Brave Search',zhipu:'智谱 Web Search',serpbase:'SerpBase',serper:'Serper',serply:'Serply',outcrawl:'Outcrawl',specstream:'SpecStream',tapline:'Tapline',searchapi:'SearchApi',serpapi:'SerpApi', 'deepseek-tools':'DeepSeek 原生搜索','deepseek-official':'DeepSeek 官方搜索',perplexity:'Perplexity',tinyfish:'TinyFish',jina:'Jina Search',baidu:'百度千帆 AI 搜索',doubao:'豆包联网搜索',kimi:'Kimi 联网搜索',aliyun:'阿里云百炼搜索',metaso:'秘塔搜索',yuanbao:'腾讯元宝搜索',webz:'Webz.io 新闻搜索',google:'Google · 自定义搜索',yandex:'Yandex · 搜索 API','zhihu-global':'知乎 · 全网','zhihu-site':'知乎 · 站内',openai:'OpenAI · 模型内置',gemini:'Gemini · 模型内置',claude:'Claude · 模型内置',bocha:'Bocha · 博查搜索',linkup:'Linkup'}
 const KEYED = new Set(['anysearch','tavily','firecrawl','you','exa','parallel','keenable','degoog',...KEY_ENGINES])
-const KEY_URLS = {anysearch:'https://www.anysearch.com/',tavily:'https://app.tavily.com/',firecrawl:'https://www.firecrawl.dev/',you:'https://you.com/platform/api-keys',exa:'https://dashboard.exa.ai/api-keys',parallel:'https://platform.parallel.ai/',keenable:'https://keenable.ai/',degoog:'https://github.com/degoog-org/degoog',brave:'https://api-dashboard.search.brave.com',zhipu:'https://bigmodel.cn/apikey/platform',serpbase:'https://serpbase.dev',serper:'https://serper.dev',serply:'https://serply.io',outcrawl:'https://outcrawl.ai',specstream:'https://specstream.ai/signup',tapline:'https://tapline.sh',searchapi:'https://www.searchapi.io/',serpapi:'https://serpapi.com/','deepseek-tools':'https://platform.deepseek.com/api_keys','deepseek-official':'https://platform.deepseek.com/api_keys',perplexity:'https://www.perplexity.ai/settings/api',tinyfish:'https://agent.tinyfish.ai/api-keys',jina:'https://jina.ai',baidu:'https://console.bce.baidu.com/qianfan/overview',doubao:'https://console.volcengine.com/search-infinity/web-search',kimi:'https://platform.moonshot.cn/console/api-keys',aliyun:'https://bailian.console.aliyun.com/',metaso:'https://metaso.cn/api',yuanbao:'https://console.cloud.tencent.com/wsapi',webz:'https://app.webz.io/login/signup',google:'https://developers.google.com/custom-search/v1/overview',yandex:'https://aistudio.yandex.cloud','zhihu-global':'https://developer.zhihu.com','zhihu-site':'https://developer.zhihu.com',openai:'https://platform.openai.com/api-keys',gemini:'https://aistudio.google.com/apikey',claude:'https://console.anthropic.com/settings/keys'}
+const KEY_URLS = {anysearch:'https://www.anysearch.com/',tavily:'https://app.tavily.com/',firecrawl:'https://www.firecrawl.dev/',you:'https://you.com/platform/api-keys',exa:'https://dashboard.exa.ai/api-keys',parallel:'https://platform.parallel.ai/',keenable:'https://keenable.ai/',degoog:'https://github.com/degoog-org/degoog',brave:'https://api-dashboard.search.brave.com',zhipu:'https://bigmodel.cn/apikey/platform',serpbase:'https://serpbase.dev',serper:'https://serper.dev',serply:'https://serply.io',outcrawl:'https://outcrawl.ai',specstream:'https://specstream.ai/signup',tapline:'https://tapline.sh',searchapi:'https://www.searchapi.io/',serpapi:'https://serpapi.com/','deepseek-tools':'https://platform.deepseek.com/api_keys','deepseek-official':'https://platform.deepseek.com/api_keys',perplexity:'https://www.perplexity.ai/settings/api',tinyfish:'https://agent.tinyfish.ai/api-keys',jina:'https://jina.ai',baidu:'https://console.bce.baidu.com/qianfan/overview',doubao:'https://console.volcengine.com/search-infinity/web-search',kimi:'https://platform.moonshot.cn/console/api-keys',aliyun:'https://bailian.console.aliyun.com/',metaso:'https://metaso.cn/api',yuanbao:'https://console.cloud.tencent.com/wsapi',webz:'https://app.webz.io/login/signup',google:'https://developers.google.com/custom-search/v1/overview',yandex:'https://aistudio.yandex.cloud','zhihu-global':'https://developer.zhihu.com','zhihu-site':'https://developer.zhihu.com',openai:'https://platform.openai.com/api-keys',gemini:'https://aistudio.google.com/apikey',claude:'https://console.anthropic.com/settings/keys',bocha:'https://open.bochaai.com',linkup:'https://app.linkup.so'}
 const DEFAULTS = {
   mode: 'auto',
   searchProfile: 'off',
@@ -183,7 +183,7 @@ const DEFAULTS = {
   extraTools: false,
   toolbox: false,
 }
-const UA = 'magpie-free-search-port/0.19.0 (+https://github.com/stanlylove/magpie-free-search)'
+const UA = 'magpie-free-search-port/0.20.0 (+https://github.com/stanlylove/magpie-free-search)'
 const memory = new Map(), cooling = new Map(), documents = new Map()
 // Magpie accepts JSON Schema directly. Avoid Bun's implicit network install of
 // @opencode-ai/plugin when loading an unpacked local folder (20s host deadline).
@@ -4724,7 +4724,7 @@ async function runPlatform(platform, q, o, signal) {
 // Keyless JSON/Atom/RSS verticals reached through domain_search only. They are
 // not Magpie search APIs and never join the aggregate pool: a single query must
 // not fan out to thirty rate-limited public endpoints.
-const DOMAIN_EXTRA = ['crates', 'github_releases', 'endoflife', 'registries', 'huggingface', 'nvd', 'osv', 'cisakev', 'yahoofinance', 'coingecko', 'frankfurter', 'sec_edgar', 'imf', 'cfets', 'cninfo', 'worldbank', 'wikidata', 'holidays', 'worldclock', 'openmeteo', 'rdap', 'gleif', 'googlenews', 'gdelt', 'aihot', 'federalregister', 'courtlistener', 'openlegaldata', 'uk_legislation']
+const DOMAIN_EXTRA = ['crates', 'github_releases', 'endoflife', 'context7', 'registries', 'huggingface', 'nvd', 'osv', 'cisakev', 'yahoofinance', 'coingecko', 'frankfurter', 'sec_edgar', 'imf', 'cfets', 'cninfo', 'worldbank', 'wikidata', 'holidays', 'worldclock', 'openmeteo', 'rdap', 'gleif', 'googlenews', 'gdelt', 'aihot', 'federalregister', 'courtlistener', 'openlegaldata', 'uk_legislation']
 const domainLimit = o => Math.min(Math.max(Number(o.maxResults) || 8, 1), 20)
 async function postForm(url, form, signal, headers = {}, timeout = 25000) {
   const { ctrl, timer, abort } = linkedController(timeout, signal, () => Error(`Request timed out after ${timeout}ms`))
@@ -4770,6 +4770,49 @@ async function runDomain(source, q, o, signal) {
     const today = new Date().toISOString().slice(0, 10)
     return (Array.isArray(cycles) ? cycles : []).filter(cycle => cycle.eol === false || (typeof cycle.eol === 'string' && cycle.eol.slice(0, 10) > today)).slice(0, 3)
       .map(cycle => ({ url: `https://endoflife.date/${product}`, title: `${product} ${cycle.cycle}`, snippet: `released ${cycle.release_date || '?'} · EOL ${cycle.eol === false ? 'not yet' : cycle.eol}`, date: dateOf(cycle.release_date) }))
+  }
+  if (source === 'context7') {
+    // Upstream #262 / 1.7.8: Context7 documentation search (v3 JSON endpoint).
+    const apiKey = String(process.env.CONTEXT7_API_KEY ?? '').trim()
+    const headers = apiKey ? { Authorization: `Bearer ${apiKey}` } : {}
+    const d = await get(`https://context7.com/api/v3/search?query=${encodeURIComponent(q.trim())}&type=json`, headers)
+    const limit = Math.min(Math.max(Number(o.maxResults) || 8, 1), 15)
+    const compact = value => String(value || '').replace(/\s+/g, ' ').trim()
+    const docUrl = (candidate, libraryId) => {
+      const raw = String(candidate || '').trim()
+      if (/^https?:\/\//i.test(raw)) return raw
+      const lib = String(libraryId || '').trim().replace(/^\/+/, '')
+      return lib ? `https://context7.com/${lib}` : 'https://context7.com'
+    }
+    const out = []
+    const codeSnippets = Array.isArray(d?.codeSnippets) ? d.codeSnippets : []
+    for (const s of codeSnippets) {
+      if (out.length >= limit) break
+      const firstCode = Array.isArray(s?.codeList) ? s.codeList.find(c => c && c.code)?.code : ''
+      const summary = compact(s?.codeDescription) || compact(firstCode)
+      const lib = compact(s?.libraryId)
+      const snippet = lib && summary ? `[${lib}] ${summary}` : (summary || lib)
+      out.push({
+        url: docUrl(s?.codeId, s?.libraryId),
+        title: compact(s?.codeTitle) || compact(s?.pageTitle) || lib || 'Context7 snippet',
+        snippet,
+        date: dateOf(s?.generationDate),
+      })
+    }
+    const infoSnippets = Array.isArray(d?.infoSnippets) ? d.infoSnippets : []
+    for (const s of infoSnippets) {
+      if (out.length >= limit) break
+      const content = compact(s?.content)
+      const lib = compact(s?.libraryId)
+      const snippet = lib && content ? `[${lib}] ${content}` : (content || lib)
+      out.push({
+        url: docUrl(s?.pageId, s?.libraryId),
+        title: compact(s?.breadcrumb) || compact(s?.pageTitle) || lib || 'Context7 docs',
+        snippet,
+        date: dateOf(s?.generationDate),
+      })
+    }
+    return out
   }
   if (source === 'registries') {
     const hint = REG_HINTS.find(([, re]) => re.test(q))?.[0]
@@ -5439,10 +5482,15 @@ async function run(engine, q, o, signal, timeRange, key = '') {
   }
   if (engine === 'exa') {
     if(key){const d=await postJson('https://api.exa.ai/search',{query:q,type:'auto',numResults:o.maxResults,contents:{highlights:{highlightsPerUrl:1}}},signal,{authorization:`Bearer ${key}`});return(d.results||[]).map(x=>({url:x.url,title:x.title,snippet:x.highlights?.[0]||x.text||'',date:x.publishedDate}))}
-    const d=await postJson('https://mcp.exa.ai/mcp',{jsonrpc:'2.0',id:Date.now(),method:'tools/call',params:{name:'web_search_exa',arguments:{query:q,numResults:Math.min(Number(o.maxResults)||8,10)}}},signal)
-    if(d.error || d.result?.isError) throw Error(`Exa MCP: ${d.error?.message||'tool error'}`)
+    // Upstream cce51a6: dynamicHighlights on the keyless MCP endpoint, and
+    // anonymous MCP rate limits arrive as HTTP 200 plain text / isError.
+    const d=await postJson('https://mcp.exa.ai/mcp?dynamicHighlights=true',{jsonrpc:'2.0',id:Date.now(),method:'tools/call',params:{name:'web_search_exa',arguments:{query:q,numResults:Math.min(Number(o.maxResults)||8,10)}}},signal)
+    if(d.error) throw Error(`Exa MCP: ${d.error?.message||'tool error'}`)
     const content=(d.result?.content||[]).filter(x=>x.type==='text').map(x=>x.text).join('\n').replace(/\r\n?/g,'\n')
-    const rows=content.split(/\n(?=Title:)/).map(block=>({title:block.match(/^Title: (.+)$/m)?.[1],url:block.match(/^URL: (\S+)$/m)?.[1],snippet:block.split(/^Highlights:$/m)[1]?.trim(),date:block.match(/^Published: (\d{4}-\d{2}-\d{2}[^\n]*)/m)?.[1]}))
+    const exaRateLimitText=value=>/\b(?:hit|exceeded|reached)\b[\s\S]{0,40}\brate limit\b|free mcp rate limit|too many requests/i.test(String(value??''))
+    if(d.result?.isError===true){const detail=content.replace(/\s+/g,' ').trim().slice(0,200)||'upstream returned isError';throw Error(exaRateLimitText(detail)?`Exa MCP rate limit (HTTP 429): ${detail}`:`Exa MCP error: ${detail}`)}
+    const rows=content.split(/\n(?=Title:)/).map(block=>({title:block.match(/^Title: (.+)$/m)?.[1],url:block.match(/^URL: (\S+)$/m)?.[1],snippet:block.split(/^Highlights:$/m)[1]?.trim(),date:block.match(/^Published: (\d{4}-\d{2}-\d{2}[^\n]*)/m)?.[1]})).filter(x=>x.url)
+    if(rows.length===0&&exaRateLimitText(content)){const detail=content.replace(/\s+/g,' ').trim().slice(0,200);throw Error(`Exa MCP rate limit (HTTP 429): ${detail}`)}
     return timeRange?rows.filter(x=>withinTimeWindow(x.date,timeRange)):rows
   }
   if (engine === 'parallel') {
@@ -5659,6 +5707,53 @@ async function run(engine, q, o, signal, timeRange, key = '') {
     if(!Array.isArray(d.posts))throw Error('Webz.io response has no posts array')
     return d.posts.map(x=>({url:x.url,title:x.title||x.thread?.title,snippet:x.summary||x.text,date:dateOf(x.published||x.thread?.published)})).filter(x=>x.url)
   }
+  if (engine === 'bocha') {
+    // Upstream 1.7.8: optional extension package ported as a native keyed engine.
+    key=requireKey(engine,key)
+    const freshness={'day':'oneDay','week':'oneWeek','month':'oneMonth','year':'oneYear'}[timeRange]||'noLimit'
+    const body={query:q,freshness,summary:true,count:Math.min(Math.max(Number(o.maxResults)||10,1),50)}
+    let d
+    try { d=await postJson('https://api.bochaai.com/v1/web-search',body,signal,{authorization:`Bearer ${key}`,accept:'application/json'},15000) }
+    catch(error) {
+      if(error?.status===401||error?.status===403) throw Error(`Bocha API key is invalid (HTTP ${error.status})`)
+      if(error?.status===402) throw Error('Bocha balance exhausted (HTTP 402)')
+      if(error?.status===429) throw Error('Bocha rate limit exceeded (HTTP 429)')
+      throw error
+    }
+    if(typeof d?.code==='number'&&d.code!==200) throw Error(`Bocha API error (${d.code}): ${text(d.msg).slice(0,200)}`)
+    const items=Array.isArray(d?.data?.webPages?.value)?d.data.webPages.value:[]
+    const seen=new Set(), out=[]
+    for(const r of items) {
+      if(!r?.url||seen.has(r.url)) continue
+      seen.add(r.url)
+      out.push({url:r.url,title:r.name||r.title||'',snippet:r.summary||r.snippet||'',date:dateOf(r.datePublished||r.dateLastCrawled)})
+      if(out.length>=(Number(o.maxResults)||10)) break
+    }
+    return out
+  }
+  if (engine === 'linkup') {
+    // Upstream 1.7.8: optional extension package ported as a native keyed engine.
+    key=requireKey(engine,key)
+    const fromDate=sinceDate(timeRange)
+    const body={q:q,depth:'standard',outputType:'searchResults',maxResults:Math.min(Math.max(Number(o.maxResults)||10,1),20),...(fromDate?{fromDate}:{})}
+    let d
+    try { d=await postJson('https://api.linkup.so/v1/search',body,signal,{authorization:`Bearer ${key}`,accept:'application/json'},15000) }
+    catch(error) {
+      if(error?.status===401||error?.status===403) throw Error(`Linkup API key is invalid (HTTP ${error.status})`)
+      if(error?.status===402) throw Error('Linkup credit exhausted (HTTP 402)')
+      if(error?.status===429) throw Error('Linkup rate limit exceeded (HTTP 429)')
+      throw error
+    }
+    const items=Array.isArray(d?.results)?d.results:[]
+    const seen=new Set(), out=[]
+    for(const r of items) {
+      if(!r?.url||seen.has(r.url)) continue
+      seen.add(r.url)
+      out.push({url:r.url,title:r.name||r.title||'',snippet:r.content||r.snippet||'',date:dateOf(r.publishedAt||r.date)})
+      if(out.length>=(Number(o.maxResults)||10)) break
+    }
+    return out
+  }
   if (engine === 'yuanbao') {
     key=requireKey(engine,key)
     const freshness=yuanbaoFreshness(timeRange)
@@ -5788,7 +5883,7 @@ async function fetchPublicPage(url,o,signal) {
         await assertPublicHost(u)
         const requestTarget=new URL(githubRequestUrl(u.href,o.githubPrefix))
         if(requestTarget.href!==u.href)await assertPublicHost(requestTarget)
-    const r=await fetch(requestTarget.href,{signal:ctrl.signal,redirect:'manual',headers:{'User-Agent':'Mozilla/5.0 (compatible; MagpieFreeSearch/0.19.0; +https://github.com/stanlylove/magpie-free-search)'}})
+    const r=await fetch(requestTarget.href,{signal:ctrl.signal,redirect:'manual',headers:{'User-Agent':'Mozilla/5.0 (compatible; MagpieFreeSearch/0.20.0; +https://github.com/stanlylove/magpie-free-search)'}})
         if(r.status>=300&&r.status<400) { const location=r.headers.get('location');await discardResponse(r);if(!location)throw Error('Redirect without Location');u=safeUrl(restoreGithubUrl(new URL(location,requestTarget).href,o.githubPrefix));continue }
         if(!r.ok) { const error=Object.assign(Error(`HTTP ${r.status}${retryAfterHint(r)}`),{status:r.status,retryAfter:r.headers.get('retry-after')||''});await discardResponse(r);throw error }
         if(Number(r.headers.get('content-length')||0)>1000000) { await discardResponse(r);throw Error('Page too large') }
@@ -5856,7 +5951,7 @@ async function fetchOaText(url, o, signal) {
     for (let i = 0; i < 4; i += 1) {
       if (blocked(u.href, o)) throw Error('Domain blocked')
       await assertPublicHost(u)
-    const r = await fetch(u.href, { signal: ctrl.signal, redirect: 'manual', headers: { 'User-Agent': `Mozilla/5.0 (compatible; MagpieFreeSearch/0.19.0; +https://github.com/stanlylove/magpie-free-search)`, accept: 'text/html,application/xhtml+xml,application/xml,text/plain;q=0.8,*/*;q=0.5' } })
+    const r = await fetch(u.href, { signal: ctrl.signal, redirect: 'manual', headers: { 'User-Agent': `Mozilla/5.0 (compatible; MagpieFreeSearch/0.20.0; +https://github.com/stanlylove/magpie-free-search)`, accept: 'text/html,application/xhtml+xml,application/xml,text/plain;q=0.8,*/*;q=0.5' } })
       if (r.status >= 300 && r.status < 400) {
         const location = r.headers.get('location')
         await discardResponse(r)
@@ -6682,7 +6777,7 @@ export const FreeSearchPlugin = async (_input, options) => {
       async execute({query,platform},ctx){ return output(platform && PLATFORM_EXTRA.includes(platform) ? await searchVertical('platform',platform,query,o,ctx.abort) : await search(query,o,ctx.abort,{engine:platform,strict:true})) },
     }),
     domain_search: tool({
-      description:'免费搜索（Free Search）：查询软件包、图书、论文、代码仓库与垂直数据。搜索 API 注册表：npm、pypi、hex、openlibrary、crossref、arxiv、github、openalex、s2、pubmed、europepmc、dblp、zenodo、doaj、chinaxiv、openaire、scholar。免密钥垂直源：crates、github_releases、endoflife、registries（Maven/RubyGems/Go/Homebrew/Docker/Packagist/NuGet）、huggingface、nvd、osv、cisakev、yahoofinance、coingecko、frankfurter、sec_edgar、imf、cfets、cninfo、worldbank、wikidata、holidays、worldclock、openmeteo、rdap、gleif、googlenews、gdelt、aihot、federalregister、courtlistener、openlegaldata、uk_legislation。',
+      description:'免费搜索（Free Search）：查询软件包、图书、论文、代码仓库与垂直数据。搜索 API 注册表：npm、pypi、hex、openlibrary、crossref、arxiv、github、openalex、s2、pubmed、europepmc、dblp、zenodo、doaj、chinaxiv、openaire、scholar。免密钥垂直源：crates、github_releases、endoflife、context7（Context7 版本化文档与代码片段，匿名限速，可选插件进程环境变量 CONTEXT7_API_KEY）、registries（Maven/RubyGems/Go/Homebrew/Docker/Packagist/NuGet）、huggingface、nvd、osv、cisakev、yahoofinance、coingecko、frankfurter、sec_edgar、imf、cfets、cninfo、worldbank、wikidata、holidays、worldclock、openmeteo、rdap、gleif、googlenews、gdelt、aihot、federalregister、courtlistener、openlegaldata、uk_legislation。',
       args:{query:S.string(),source:S.enum(['npm','pypi','hex','openlibrary','crossref','arxiv','github','openalex','s2','pubmed','europepmc','dblp','zenodo','doaj','chinaxiv','openaire','scholar',...DOMAIN_EXTRA])},
       async execute({query,source},ctx){ return output(source && DOMAIN_EXTRA.includes(source) ? await searchVertical('domain',source,query,o,ctx.abort) : await search(query,o,ctx.abort,{engine:source,strict:true})) },
     }),

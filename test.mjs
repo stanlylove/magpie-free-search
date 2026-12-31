@@ -18,11 +18,11 @@ test('Magpie 只声明 settings 面板，不注册独立插件页面', () => {
   const p = JSON.parse(readFileSync(new URL('./package.json', import.meta.url)))
   assert.equal(p.magpie.name, '免费搜索')
   assert.ok(Buffer.byteLength(p.magpie.name, 'utf8') <= 80)
-  assert.match(p.magpie.summary.zh, /69/)
-  assert.match(p.magpie.summary.zh, /29/)
+  assert.match(p.magpie.summary.zh, /71/)
+  assert.match(p.magpie.summary.zh, /31/)
   assert.ok(Buffer.byteLength(p.magpie.summary.zh, 'utf8') <= 300)
   assert.ok(p.magpie.summary.en)
-  assert.equal(p.version, '0.19.0')
+  assert.equal(p.version, '0.20.0')
   assert.equal(p.magpie.panels[0].slot, 'settings')
   assert.equal(p.magpie.panels[0].file, 'page/index.html')
   assert.equal(p.magpie.page, undefined)
@@ -107,7 +107,7 @@ test('工具注册、定向搜索与缓存命中', async () => {
 test('Magpie 原生 search hook 免密钥注册、尊重结果数量', async () => {
   const hooks = await FreeSearchPlugin({}, {enabled:['npm'],mode:'npm'})
   assert.equal(hooks.tool,undefined)
-  assert.equal(Object.keys(hooks.search).length,70)
+  assert.equal(Object.keys(hooks.search).length,72)
   assert.equal(hooks.search.free.keyOptional,true)
   let calls = 0
   await withFetch(async()=>{ calls++; return json(npmData) },async()=>{
@@ -412,9 +412,9 @@ test('Bing 结果解包跳转链接并返回真实来源', async () => {
   })
 })
 
-test('29 个密钥来源均默认关闭，注册为独立搜索 API 且要求密钥', async () => {
+test('31 个密钥来源均默认关闭，注册为独立搜索 API 且要求密钥', async () => {
   const hooks=await FreeSearchPlugin({}, {enabled:[]})
-  const keyed=['brave','zhipu','serpbase','serper','serply','outcrawl','specstream','tapline','searchapi','serpapi','deepseek-tools','deepseek-official','perplexity','tinyfish','jina','baidu','doubao','kimi','aliyun','metaso','yuanbao','webz','google','yandex','zhihu-global','zhihu-site','openai','gemini','claude']
+  const keyed=['brave','zhipu','serpbase','serper','serply','outcrawl','specstream','tapline','searchapi','serpapi','deepseek-tools','deepseek-official','perplexity','tinyfish','jina','baidu','doubao','kimi','aliyun','metaso','yuanbao','webz','google','yandex','zhihu-global','zhihu-site','openai','gemini','claude','bocha','linkup']
   for(const id of keyed){
     assert.equal(hooks.search[id].keyOptional,false,id)
     assert.match(hooks.search[id].keysURL,/^https:\/\//,id)
@@ -462,6 +462,8 @@ const keyedCases = [
   ['metaso',()=>json({webpages:[{link:'https://example.com/metaso',title:'Metaso source',summary:'metaso snippet'}]}),init=>init.headers.authorization==='Bearer stored-key'&&JSON.parse(init.body).scope==='webpage',/example\.com\/metaso/],
   ['yuanbao',()=>json({Response:{Pages:[JSON.stringify({url:'https://example.com/yuanbao',title:'Yuanbao source',passage:'yuanbao snippet'})]}}),init=>init.headers.authorization==='Bearer stored-key'&&JSON.parse(init.body).Query==='native fixture',/example\.com\/yuanbao/],
   ['webz',()=>json({posts:[{url:'https://example.com/webz',title:'Webz source',summary:'webz snippet',published:'2026-01-07T10:00:00Z',thread:{site:'example.com'}}]}),init=>init.headers.authorization==='Bearer stored-key'&&!String(init.url).includes('stored-key')&&String(init.url).includes('/api/news?')&&String(init.url).includes('sort=relevancy'),/example\.com\/webz/],
+  ['bocha',()=>json({code:200,data:{webPages:{value:[{name:'Bocha source',url:'https://example.com/bocha',summary:'bocha snippet',datePublished:'2026-01-05T00:00:00Z'}]}}}),init=>init.headers.authorization==='Bearer stored-key'&&JSON.parse(init.body).query==='native fixture'&&JSON.parse(init.body).freshness==='noLimit'&&JSON.parse(init.body).count===1&&JSON.parse(init.body).summary===true,/example\.com\/bocha/],
+  ['linkup',()=>json({results:[{name:'Linkup source',url:'https://example.com/linkup',content:'linkup snippet',publishedAt:'2026-01-06T00:00:00Z'}]}),init=>init.headers.authorization==='Bearer stored-key'&&JSON.parse(init.body).q==='native fixture'&&JSON.parse(init.body).depth==='standard'&&JSON.parse(init.body).outputType==='searchResults'&&JSON.parse(init.body).maxResults===1,/example\.com\/linkup/],
 ]
 
 for(const [id,mock,check,urlPattern] of keyedCases){
@@ -473,7 +475,7 @@ for(const [id,mock,check,urlPattern] of keyedCases){
       assert.ok(check(requestInfo),`${id} request shape`)
       assert.equal(pages.length,1,id)
       assert.match(pages[0].url,urlPattern,id)
-      assert.equal(pages[0].age.includes('2026-01'),id==='brave'||id==='zhipu'||id==='serper'||id==='specstream'||id==='tapline'||id==='serpapi'||id==='deepseek-tools'||id==='webz')
+      assert.equal(pages[0].age.includes('2026-01'),id==='brave'||id==='zhipu'||id==='serper'||id==='specstream'||id==='tapline'||id==='serpapi'||id==='deepseek-tools'||id==='webz'||id==='bocha'||id==='linkup')
     })
   })
 }
@@ -580,13 +582,71 @@ test('Exa 免密钥 MCP 结果按请求的时间窗过滤', async () => {
   const fresh=new Date().toISOString().slice(0,10)
   const body=text=>JSON.stringify({jsonrpc:'2.0',id:1,result:{content:[{type:'text',text}]}})
   const content=`Title: Old\nURL: https://example.com/old\nPublished: 2020-01-01\nHighlights:\nold\n\nTitle: Fresh\nURL: https://example.com/fresh\nPublished: ${fresh}\nHighlights:\nfresh`
-  await withFetch(async()=>new Response(body(content),{headers:{'content-type':'application/json'}}),async()=>{
+  let requested=''
+  await withFetch(async url=>{requested=String(url);return new Response(body(content),{headers:{'content-type':'application/json'}})},async()=>{
     const pages=await hooks.search.exa.execute({query:'exa time window',count:5,key:'',timeRange:'week'},context())
     assert.deepEqual(pages.map(x=>x.url),['https://example.com/fresh'])
+    assert.equal(new URL(requested).searchParams.get('dynamicHighlights'),'true')
   })
   await withFetch(async()=>new Response(body(content),{headers:{'content-type':'application/json'}}),async()=>{
     const pages=await hooks.search.exa.execute({query:'exa no time window',count:5,key:''},context())
     assert.deepEqual(pages.map(x=>x.url),['https://example.com/old','https://example.com/fresh'])
+  })
+})
+
+test('Exa 免密钥 MCP 的 HTTP 200 限流文本按 429 处理，并能在 keyed 回退中恢复', async () => {
+  const hooks=await FreeSearchPlugin({}, {enabled:['exa']})
+  const rateBody=JSON.stringify({jsonrpc:'2.0',id:1,result:{isError:true,content:[{type:'text',text:"You've hit Exa's free MCP rate limit. Sign in to a free Exa account for dedicated rate limits."}]}})
+  const restBody=JSON.stringify({results:[{url:'https://example.com/exa-keyed',title:'Exa keyed',highlights:['keyed snippet'],publishedDate:'2026-01-05'}]})
+  await withFetch(async()=>new Response(rateBody,{headers:{'content-type':'application/json'}}),async()=>{
+    await assert.rejects(hooks.search.exa.execute({query:'exa rate limited',count:1,key:''},context()),/Exa MCP rate limit \(HTTP 429\)/)
+  })
+  internals.resetRuntimeCaches()
+  const plainRateBody=JSON.stringify({jsonrpc:'2.0',id:1,result:{content:[{type:'text',text:'Too many requests: free MCP rate limit reached.'}]}})
+  await withFetch(async()=>new Response(plainRateBody,{headers:{'content-type':'application/json'}}),async()=>{
+    await assert.rejects(hooks.search.exa.execute({query:'exa plain rate limited',count:1,key:''},context()),/Exa MCP rate limit \(HTTP 429\)/)
+  })
+  internals.resetRuntimeCaches()
+  const calls=[]
+  await withFetch(async (url,init)=>{
+    calls.push({url:String(url),auth:init.headers.authorization})
+    if(String(url).includes('mcp.exa.ai')) return new Response(rateBody,{headers:{'content-type':'application/json'}})
+    if(String(url).includes('api.exa.ai')) return new Response(restBody,{headers:{'content-type':'application/json'}})
+    throw Error(`unexpected ${url}`)
+  },async()=>{
+    const pages=await hooks.search.exa.execute({query:'exa keyless fallback',count:1,key:'exa-test-key'},context())
+    assert.equal(calls.length,2)
+    assert.equal(calls[0].auth,undefined)
+    assert.equal(calls[1].auth,'Bearer exa-test-key')
+    assert.deepEqual(pages.map(x=>x.url),['https://example.com/exa-keyed'])
+  })
+})
+
+test('Bocha / Linkup 密钥来源错误分类与响应结构', async () => {
+  const hooks=await FreeSearchPlugin({}, {enabled:[]})
+  for(const [id,status,pattern] of [['bocha',401,/Bocha API key is invalid \(HTTP 401\)/],['bocha',402,/Bocha balance exhausted \(HTTP 402\)/],['bocha',429,/Bocha rate limit exceeded \(HTTP 429\)/],['linkup',401,/Linkup API key is invalid \(HTTP 401\)/],['linkup',402,/Linkup credit exhausted \(HTTP 402\)/],['linkup',429,/Linkup rate limit exceeded \(HTTP 429\)/]]){
+    internals.resetRuntimeCaches()
+    await withFetch(async()=>new Response('denied',{status}),async()=>{
+      await assert.rejects(hooks.search[id].execute({query:'status probe',count:1,key:'stored-key'},context()),pattern)
+    })
+  }
+  internals.resetRuntimeCaches()
+  await withFetch(async()=>json({code:400,msg:'bad query'}),async()=>{
+    await assert.rejects(hooks.search.bocha.execute({query:'bad bocha',count:1,key:'stored-key'},context()),/Bocha API error \(400\): bad query/)
+  })
+  let bochaBody=null
+  await withFetch(async (_url,init)=>{bochaBody=JSON.parse(init.body);return json({code:200,data:{webPages:{value:[{name:'A',url:'https://example.com/a',summary:'a',datePublished:'2026-01-02T00:00:00Z'},{name:'A dup',url:'https://example.com/a',summary:'dup'}]}}})},async()=>{
+    const pages=await hooks.search.bocha.execute({query:'bocha week',count:5,key:'stored-key',timeRange:'week'},context())
+    assert.equal(bochaBody.freshness,'oneWeek')
+    assert.equal(bochaBody.count,5)
+    assert.deepEqual(pages.map(x=>x.url),['https://example.com/a'])
+  })
+  let linkupBody=null
+  await withFetch(async (_url,init)=>{linkupBody=JSON.parse(init.body);return json({results:[{name:'B',url:'https://example.com/b',content:'b',publishedAt:'2026-01-03T00:00:00Z'}]})},async()=>{
+    const pages=await hooks.search.linkup.execute({query:'linkup month',count:5,key:'stored-key',timeRange:'month'},context())
+    assert.match(linkupBody.fromDate,/^\d{4}-\d{2}-\d{2}$/)
+    assert.equal(linkupBody.maxResults,5)
+    assert.deepEqual(pages.map(x=>x.url),['https://example.com/b'])
   })
 })
 
@@ -1404,7 +1464,7 @@ test('学术来源注册为独立搜索 API，默认不进入网页聚合池', a
     assert.equal(hooks.search[id].keyOptional,true,id)
     assert.match(hooks.search[id].name,/Free Search$/,id)
   }
-  assert.equal(Object.keys(hooks.search).length,70)
+  assert.equal(Object.keys(hooks.search).length,72)
 })
 
 test('OpenAlex 与 Semantic Scholar 离线结果带 DOI、作者、引用与 OA 链接', async () => {
@@ -2769,7 +2829,7 @@ test('platform_search 暴露 V2EX/Bilibili/Reddit/StackOverflow/掘金/豆瓣/Qi
   const platforms = tool.platform_search.args.properties.platform.enum
   for (const id of ['v2ex', 'bilibili', 'reddit', 'stackoverflow', 'juejin', 'douban', 'qiita', 'youtube', 'vimeo', 'x'])
     assert.ok(platforms.includes(id), id)
-  assert.equal(Object.keys(search).length, 70)
+  assert.equal(Object.keys(search).length, 72)
   assert.equal(search.v2ex, undefined)
   assert.equal(search.bilibili, undefined)
 })
@@ -2777,9 +2837,9 @@ test('platform_search 暴露 V2EX/Bilibili/Reddit/StackOverflow/掘金/豆瓣/Qi
 test('domain_search 暴露安全/金融/事实/新闻/法律垂直源，且不新增搜索 hook', async () => {
   const { tool, search } = await FreeSearchPlugin({}, { enabled: ['npm'], mode: 'npm', extraTools: true })
   const sources = tool.domain_search.args.properties.source.enum
-  for (const id of ['crates', 'github_releases', 'endoflife', 'registries', 'huggingface', 'nvd', 'osv', 'cisakev', 'yahoofinance', 'coingecko', 'frankfurter', 'sec_edgar', 'imf', 'cfets', 'cninfo', 'worldbank', 'wikidata', 'holidays', 'worldclock', 'openmeteo', 'rdap', 'gleif', 'googlenews', 'gdelt', 'aihot', 'federalregister', 'courtlistener', 'openlegaldata', 'uk_legislation'])
+  for (const id of ['crates', 'github_releases', 'endoflife', 'context7', 'registries', 'huggingface', 'nvd', 'osv', 'cisakev', 'yahoofinance', 'coingecko', 'frankfurter', 'sec_edgar', 'imf', 'cfets', 'cninfo', 'worldbank', 'wikidata', 'holidays', 'worldclock', 'openmeteo', 'rdap', 'gleif', 'googlenews', 'gdelt', 'aihot', 'federalregister', 'courtlistener', 'openlegaldata', 'uk_legislation'])
     assert.ok(sources.includes(id), id)
-  assert.equal(Object.keys(search).length, 70)
+  assert.equal(Object.keys(search).length, 72)
   assert.equal(search.nvd, undefined)
 })
 
@@ -3034,6 +3094,62 @@ test('垂直源遵守缓存与 blockedDomains，非法参数给出清晰错误',
   await assert.rejects(tool.domain_search.execute({ query: 'x', source: 'registries' }, context()), /name an ecosystem/)
   await assert.rejects(tool.domain_search.execute({ query: 'x', source: 'worldbank' }, context()), /country\?|indicator\?/)
   await assert.rejects(tool.domain_search.execute({ query: 'a', source: 'aihot' }, context()), /keyword too short/)
+})
+
+test('context7 领域源解析 Context7 v3 代码与文档片段，支持可选 CONTEXT7_API_KEY', async () => {
+  const { tool } = await FreeSearchPlugin({}, { enabled: ['npm'], mode: 'npm', extraTools: true, cache: false })
+  const saved = process.env.CONTEXT7_API_KEY
+  const fixture = {
+    codeSnippets: [
+      {
+        codeTitle: 'String Validation Methods',
+        codeDescription: 'Zod provides built-in string validation methods.',
+        codeId: 'https://zod.dev/api',
+        libraryId: '/colinhacks/zod',
+        generationDate: '2026-12-01T00:00:00Z',
+        codeList: [{ language: 'ts', code: 'z.string().min(5)' }],
+      },
+      {
+        pageTitle: 'Fallback library URL',
+        codeId: 'not-a-url',
+        libraryId: '/vercel/next.js',
+        codeList: [{ language: 'ts', code: 'export async function GET() {}' }],
+      },
+    ],
+    infoSnippets: [
+      { pageId: 'https://zod.dev/llms-full.txt', breadcrumb: 'Strings', content: 'Built-in string validation and transform APIs.' },
+    ],
+  }
+  try {
+    delete process.env.CONTEXT7_API_KEY
+    let requestInfo = null
+    await withFetch(async (url, init) => { requestInfo = { url: String(url), headers: init.headers }; return json(fixture) }, async () => {
+      const r = JSON.parse(await tool.domain_search.execute({ query: 'zod string validation', source: 'context7' }, context()))
+      const u = new URL(requestInfo.url)
+      assert.equal(u.origin + u.pathname, 'https://context7.com/api/v3/search')
+      assert.equal(u.searchParams.get('query'), 'zod string validation')
+      assert.equal(u.searchParams.get('type'), 'json')
+      assert.equal(requestInfo.headers.Authorization, undefined)
+      assert.equal(r.results.length, 3)
+      assert.equal(r.results[0].url, 'https://zod.dev/api')
+      assert.equal(r.results[0].title, 'String Validation Methods')
+      assert.match(r.results[0].snippet, /\[\/colinhacks\/zod\] Zod provides built-in string validation/)
+      assert.equal(r.results[0].date, '2026-12-01')
+      assert.equal(r.results[1].url, 'https://context7.com/vercel/next.js')
+      assert.equal(r.results[2].url, 'https://zod.dev/llms-full.txt')
+      assert.equal(r.results[2].title, 'Strings')
+    })
+    process.env.CONTEXT7_API_KEY = ['unit', 'context7', 'test'].join('-')
+    let keyedHeaders = null
+    await withFetch(async (_url, init) => { keyedHeaders = init.headers; return json(fixture) }, async () => {
+      const r = JSON.parse(await tool.domain_search.execute({ query: 'zod keyed', source: 'context7' }, context()))
+      assert.equal(keyedHeaders.Authorization, `Bearer ${process.env.CONTEXT7_API_KEY}`)
+      assert.equal(r.results.length, 3)
+    })
+  } finally {
+    if (saved === undefined) delete process.env.CONTEXT7_API_KEY
+    else process.env.CONTEXT7_API_KEY = saved
+  }
 })
 
 test('不确定性标注：单源、同站、无日期、部分失败与聚合站', () => {

@@ -2,6 +2,35 @@
 
 本项目的插件版本、Git 标签和 GitHub Release 使用同一个版本号。每条记录同时标注本次同步的上游 `DDDMUC/dsh-free-search` 版本与提交，便于核对移植范围。
 
+## 0.20.0 — 2026-12-31
+
+上游对照：`DDDMUC/dsh-free-search` `1.7.10`（发布提交 `5b2df00`），检查范围 `1.7.8`–`1.7.10` 及 `master` 到 `cc53582`。`1.7.9` 之后未见新的可移植运行时代码：`1.7.10` 发布提交本身只调整版本号、源计数徽章与 README。
+
+### 新增
+
+- 领域来源 `context7`（上游 `#262` / `1.7.8`）：`domain_search({source: 'context7', query})` 调用 Context7 v3 文档搜索接口 `https://context7.com/api/v3/search?query=…&type=json`，解析 `codeSnippets` 与 `infoSnippets`，结果数限制 1–15（默认 8）。无密钥匿名请求；在插件进程环境变量提供 `CONTEXT7_API_KEY` 时改用 `Authorization: Bearer` 请求头（密钥不进入 URL）。`domain_search` 描述同步补充该来源。
+- 需密钥搜索来源 `bocha`（Bocha · 博查搜索，`https://open.bochaai.com`）与 `linkup`（Linkup，`https://app.linkup.so`）（上游 `1.7.8` 扩展包，移植为内置引擎）：分别向 `https://api.bochaai.com/v1/web-search` 与 `https://api.linkup.so/v1/search` 发送 `POST`，支持 `timeRange`（`day` / `week` / `month` / `year`）映射；Bocha 结果数 1–50，Linkup 结果数 1–20；两者都按 `url` 去重。错误信息保留供应商语义：401/403 鉴权失败、402 额度/余额耗尽、429 限流，并带有 HTTP 状态码以匹配既有的失败分类和冷却逻辑。
+- 独立搜索来源数从 69 增至 71（40 个免密钥 + 31 个需密钥），搜索入口从 70 增至 72；`package.json` 的 `description`、`magpie.summary`（中英文）与设置页来源徽章同步更新。
+
+### 修复
+
+- Exa 免密钥 MCP（上游 `cce51a6`）：请求地址改为 `https://mcp.exa.ai/mcp?dynamicHighlights=true`；当 JSON-RPC `result.isError === true` 或返回文本为空且包含限流提示时，识别为 `Exa MCP rate limit (HTTP 429): …`，使冷却与 `keylessFirst` 下的 keyed 回退能按瞬态失败处理，而不是把它当成普通工具错误。
+
+### 兼容与安全
+
+- `package.json` 版本、UA（`magpie-free-search-port/0.20.0` 与 `MagpieFreeSearch/0.20.0`）、测试断言与文档同步到 `0.20.0`；许可证继续保持 `MIT + No Capture License (MITNC-1.1)`，不跟随上游 `MITNC-1.0`。
+- 未新增运行时依赖；新来源的密钥只通过请求头发送，不写入 URL、日志或错误信息；Bocha/Linkup 的 `postJson` 继续使用 `redirect: 'error'` 与 15 秒超时。
+- 新增 5 项回归测试（Exa `dynamicHighlights` 与限流回退、Bocha/Linkup 错误分类与请求体、`context7` 匿名与 Bearer 两种模式），离线测试总数 201。
+- README 重写为更简洁的结构，删除旧版冗长条目，保留准确来源清单、设置说明、安全限制、上游同步范围与许可证说明。
+- 新增 `.gitattributes`（`* text=auto eol=lf`），统一仓库内文本文件的换行符为 LF。此前在 Windows 上开启 `core.autocrlf` 检出会让 `LICENSE` 变成 CRLF，令许可证测试在本机失效；现在克隆或重新检出都能得到与测试一致的 LF 文件。
+
+### 未移植（DSH 专用或与 Magpie 宿主冲突）
+
+- `deepseekToolsApiKey` 状态/聚焦修复（`93497d2`）、`context7ApiKey` 设置项、总来源计数卡片与 DSH 设置页 UI 改动：Magpie 设置页有独立表单与徽章计算。
+- 上游 `lib/proxy.js` 的 Windows 系统代理自动探测（`76fa166`）：依赖 Node 原生代理隧道，Magpie 插件直接使用宿主 `fetch`。
+- `scholar_fulltext` 的 `allowFakeIpCidrs` 透传（`906c858`）：Magpie 版本不解析 PDF，也没有对应 CIDR 配置。
+- `1.7.9` 之后到 `1.7.10` 的 DSH 会话/提示词/扩展包重构（`8b6942e`、`3a811f1`、`303d603`、`5b2df00`）与 `cc53582` 的首轮静音弹窗文案：依赖 DSH 会话与提示词注入 API。`specstream` / `tapline` 在 Magpie 中继续内置。
+
 ## 0.19.0 — 2026-12-30
 
 上游对照：`DDDMUC/dsh-free-search` `1.7.7`（提交 `737d76f`），检查范围 `1.7.5`–`1.7.7`。主分支 `aaf51e9` 在发布后只更新发布文档。

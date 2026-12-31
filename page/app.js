@@ -3,7 +3,7 @@
   const ids = ['bing','ddg','ddg-lite','searxng','degoog','so360','baidu-html','sogou','wechat','toutiao','so360-baike','so360-image','so360-news','wikipedia','github','hackernews','npm','pypi','hex','openlibrary','crossref','arxiv','anysearch','tavily','firecrawl','you','exa','parallel','keenable','agy']
   const optIn = ['searxng','so360-baike','so360-image','so360-news','degoog','so360','baidu-html','sogou','wechat','toutiao','agy']
   const scholar = ['openalex','s2','pubmed','europepmc','dblp','zenodo','doaj','chinaxiv','openaire','scholar']
-  const keyed = ['brave','zhipu','serpbase','serper','serply','outcrawl','specstream','tapline','searchapi','serpapi','deepseek-tools','deepseek-official','perplexity','tinyfish','jina','baidu','doubao','kimi','aliyun','metaso','yuanbao','webz','google','yandex','zhihu-global','zhihu-site','openai','gemini','claude']
+  const keyed = ['brave','zhipu','serpbase','serper','serply','outcrawl','specstream','tapline','searchapi','serpapi','deepseek-tools','deepseek-official','perplexity','tinyfish','jina','baidu','doubao','kimi','aliyun','metaso','yuanbao','webz','google','yandex','zhihu-global','zhihu-site','openai','gemini','claude','bocha','linkup']
   const failureClasses = [
     ['quota','额度/预算耗尽'],
     ['auth','鉴权失败'],
@@ -18,7 +18,7 @@
     ['multi_search','并发搜索','并发多个来源并合并重复链接'],
     ['image_search','图片搜索','7 个引擎：DeepSeek、Google Vision、Google Lens、SauceNAO、IQDB、百度识图、trace.moe'],
     ['platform_search','平台搜索','GitHub、HN、npm、PyPI、Wikipedia，以及 V2EX、Bilibili、Reddit、Stack Overflow、掘金、豆瓣、Qiita、YouTube、Vimeo、X'],
-    ['domain_search','领域搜索','软件包、图书、论文、代码仓库，以及安全、金融、事实、新闻、法律等 29 个免密钥垂直源'],
+    ['domain_search','领域搜索','软件包、图书、论文、代码仓库，以及安全、金融、事实、新闻、法律等 30 个免密钥垂直源'],
     ['web_fetch','网页抓取','读取公开网页正文，拦截私网地址、挑战页与未渲染外壳'],
     ['parallel_fetch','Parallel 抓取','经 Parallel 抓取单个公开网页全文（默认关闭）'],
     ['research','研究','搜索并抓取最多 3 个页面，生成证据包'],
