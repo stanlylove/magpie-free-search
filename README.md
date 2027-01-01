@@ -2,7 +2,7 @@
 
 通过 Magpie 原生 `search` hook 注册 **71 个独立搜索来源**和 **1 个聚合来源**，共 **72 个搜索入口**；另有 10 个平台来源与 30 个领域垂直来源通过 `platform_search` / `domain_search` 调用。无需为 Agent 配置 MCP，也不会改写 Magpie 已有的搜索设置。
 
-当前版本：`0.20.1`。最近核对并适配的上游版本：[`DDDMUC/dsh-free-search` `1.7.10`](https://github.com/DDDMUC/dsh-free-search/releases/tag/v1.7.10)（发布提交 `5b2df00`），检查范围 `1.7.8`–`1.7.10`；`1.7.9` 之后未见新的可移植运行时代码。完整变更与上游同步范围见 [`CHANGELOG.md`](CHANGELOG.md)。
+当前版本 `0.21.0`。上游基线 [`DDDMUC/dsh-free-search` `1.8.4`](https://github.com/DDDMUC/dsh-free-search/releases/tag/v1.8.4)（`1d8182b`），本次核对 `1.8.0`–`1.8.4`。完整变更见 [`CHANGELOG.md`](CHANGELOG.md)。
 
 ## 功能概览
 
@@ -118,6 +118,7 @@ git clone https://github.com/stanlylove/magpie-free-search.git
 | 回退与质量 | `fallbackOn`、`qualityGate` | 按额度、鉴权、反爬、超时、解析失败等类别决定是否继续回退；`qualityGate` 默认 `off`，开启后低置信结果会继续回退并保留得分最高的一份。 |
 | 引擎专属 | `searxngUrl`、`degoogInstances`、`tavilyBaseUrl`、`perplexityBaseUrl`、`perplexityModel`、`deepseekBaseUrl`、`zhipuSearchEngine`、`metasoScope`、`yuanbaoMode`、`yuanbaoSite`、`deepseekSnippetMax`、`deepseekSnippetBudget`、`googleCseId`、`yandexFolderId`、`yandexSearchType`、`openaiModel`/`openaiBaseUrl`、`geminiModel`/`geminiBaseUrl`、`claudeModel`/`claudeBaseUrl`、`parallelFetch`、`fetchProTier` | SearXNG 与 Degoog 实例、兼容端点、模型和来源专属参数。`parallelFetch` 取 `off` / `keyless` / `keyed`，默认 `off`；`keyed` 从插件进程环境变量 `PARALLEL_API_KEY` 读取密钥。`fetchProTier` 取 `off` / `beforeParallel` / `afterParallel`，默认 `off`，读取 `TENCENTCLOUD_WSA_APIKEY`，未配置密钥时自动跳过。 |
 | 抓取代理 | `githubPrefix` | 可选 GitHub 专用 URL 前缀代理（仅接受无凭据、无查询参数的 `https://` 前缀，留空关闭）；仅作用于 GitHub 查询与 `web_fetch` / `research` 抓取，每跳仍校验公网地址。 |
+| 正文缓存 | `fetchCacheTtl` | `web_fetch` 与 `research` 可复用当前进程中直连取得的公开正文。范围 0–5 分钟，默认 `0`（实时抓取）。 |
 | 扩展工具 | `extraTools`、`disabledTools`、`toolbox` | 默认关闭；开启后可逐个选择要注册的工具；`toolbox` 开启时 13 个长尾工具改由 `extra_search` 统一调用。 |
 
 设置页的长来源列表可按来源 ID 筛选；按 `Esc` 或点击「清除筛选」恢复完整列表。保存时保留当前版本未列出的引擎和工具记录。网页抓取标签会显示当前配置的回退顺序。
@@ -154,7 +155,7 @@ git clone https://github.com/stanlylove/magpie-free-search.git
 
 `platform_search` 的 Reddit 来源默认走免密钥公共 JSON 接口；在插件进程环境变量提供 `REDDIT_CLIENT_ID` 与 `REDDIT_CLIENT_SECRET` 时改用 OAuth（令牌进程内缓存）。
 
-`cache_search` 读取搜索摘要时遵循当前的「启用结果缓存」开关和缓存时长；已抓取网页正文单独保留，不受搜索缓存开关影响。
+`cache_search` 读取搜索摘要时遵循「启用结果缓存」开关和缓存时长。直连抓取的公开正文单独保存在当前进程，供 `cache_search` 检索。含查询参数或片段、经过 GitHub 前缀代理、下发 Cookie 或禁止缓存的响应不会存入正文缓存。`web_fetch` 命中时返回 `cached: true` 和原抓取时间 `fetchedAt`。
 
 ### 工具箱模式（`toolbox`）
 
@@ -200,7 +201,7 @@ node --check page/app.js
 node --test test.mjs
 ```
 
-当前 202 项离线测试全部通过。测试使用 mock `fetch`，不会消耗真实供应商额度；MCP 自检测试使用临时目录，不写真实 Magpie 配置。
+测试使用模拟 `fetch` 和临时目录，覆盖搜索、抓取、缓存及 Magpie 插件注册。
 
 ## 故障排查
 
@@ -223,10 +224,11 @@ Magpie 通过 GitHub topic `magpie-plugin` 和 `package.json` 的 `keywords` 发
 
 ### 上游同步范围
 
-对照基线：上游 `DDDMUC/dsh-free-search` `1.7.10`（发布提交 `5b2df00`）；检查范围 `1.7.8`–`1.7.10` 及 `master` 到 `cc53582`。
+最新基线为上游 `1.8.4`（`1d8182b`）。各版本的变更范围见 [更新日志](CHANGELOG.md)。
 
 #### 已移植
 
+- **正文缓存（1.8.1–1.8.2）**：直连正文可供 `cache_search` 检索，支持默认关闭的 0–5 分钟复用。Magpie 版将缓存保存在进程内。
 - **搜索来源**：HTML SERP 家族（百度网页、360 搜索、搜狗、微信文章、今日头条）、Degoog、Google CSE、Yandex、DeepSeek 官方、知乎（全网 / 站内）、OpenAI、Gemini、Claude、Antigravity（`agy`）；`1.7.8` 新增的需密钥来源 `bocha`、`linkup`。
 - **工具与垂直来源**：`local_html_search`、`parallel_fetch` 与可选的 Parallel 回退；`platform_search` 的 10 个平台来源；`domain_search` 的 30 个免密钥垂直来源（含 `1.7.8` 的 `context7`）。
 - **结果、抓取与稳定性**：结果不确定性标注、`scholar` 三层合并与全文目标顺序、Evidence 摘要、Cloudflare/WAF 挑战页与未渲染空壳识别、腾讯元宝 FetchPro 与 SearchPro 参数、Reddit OAuth 与 `site:reddit.com` 降级、番剧截图子意图；Exa 免密钥 MCP 的 `dynamicHighlights` 与 HTTP 200 限流识别（`cce51a6`，`1.7.9` 之后）。
@@ -235,12 +237,13 @@ Magpie 通过 GitHub topic `magpie-plugin` 和 `package.json` 的 `keywords` 发
 
 | 上游功能 | 未移植原因 |
 | --- | --- |
+| 供应商额度面板与分档标签 | 额度查询需要 DSH 凭据中心，Magpie 的插件设置页无法读取宿主管理的密钥。具体免费额度和计费以供应商为准。 |
+| 扩展检查与自动更新、独立 `./mcp` 入口 | Magpie 管理插件更新及工具注册，本插件没有独立 npm 扩展或 stdio MCP 服务。 |
 | DSH 设置页 UI：`deepseekToolsApiKey` 状态 / 聚焦、`context7ApiKey` 输入框、总来源计数卡片、`dshfs-dataGrid` 等 | 依赖 DSH React 设置页；Magpie 有独立设置页、来源筛选与计数。 |
 | `lib/proxy.js` 的 Windows 系统代理自动探测（`76fa166`） | 依赖 Node 原生 `http`/`https` 代理隧道；Magpie 插件走宿主 `fetch`，自行接管会与宿主代理冲突。 |
 | `scholar_fulltext` 的 `allowFakeIpCidrs` 透传（`906c858`） | Magpie 版不解析 PDF，也没有 CIDR 白名单配置。 |
 | DSH 会话与提示词能力：`session_switch` 首轮静音提示、`prompt` 影子段与提醒、`turn_budget_guard`、`web_access_guard`、`mcp_server` pre-uninstall 恢复、DSH React 设置页、右栏研究报告菜单 | 依赖 DSH 会话、工作区、凭据中心或私有 UI，Magpie 没有对应 API。 |
 | `specstream` / `tapline` 扩展包化 | 依赖上游 npm 扩展安装机制；Magpie 版将两者内置为独立引擎，不执行第三方代码。 |
 | 浏览器 / Moli 无头抓取层、`ask_user_question`、`tools/post-execute`（`parallelFetch` 的 `ask` 档）、多密钥轮换 `quotaKeyFailover`、Deep Research v2、活动面板与 payload 存储、会话级 `sessionEnginePolicy`、`/free-search-engine` 命令 | 依赖 DSH 宿主 API 或插件钩子；Magpie 仅使用内置抓取回退（Parallel / FetchPro）与单密钥运行。 |
-| `1.7.10` 发布提交（`5b2df00`）与 `cc53582` 的 i18n 文案 | 前者只改版本号、来源计数徽章与 README；后者仅影响 DSH 首轮静音确认弹窗，无运行时功能。 |
 
 > 许可证差异：上游自 `1.3.7` 起使用 `MITNC-1.0`，本仓库保持 `MITNC-1.1` 并保留双方版权声明；再分发或衍生时请遵守两份许可证的兼容性要求。

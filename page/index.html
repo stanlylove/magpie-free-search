@@ -441,6 +441,14 @@
         </div>
         <p class="hint">网页抓取拒绝本地与私有地址。搜索结果和抓取正文都来自外部来源。</p>
       </section>
+      <section class="panel" aria-labelledby="fetch-cache-title">
+        <h2 id="fetch-cache-title">正文缓存</h2>
+        <div class="row">
+          <label class="label" for="fetchCacheTtl">正文复用时长</label>
+          <div class="control"><input id="fetchCacheTtl" type="number" min="0" max="5" step="1" aria-describedby="fetch-cache-hint"></div>
+          <small class="hint" id="fetch-cache-hint">0–5 分钟，0（默认）每次实时抓取。网页抓取和研究可复用直连取得的公开正文（至少 300 字符），仅保存在当前进程。</small>
+        </div>
+      </section>
     </div>
 
     <div id="tools-panel" class="grid" role="tabpanel" aria-labelledby="tools-tab" tabindex="0" hidden>

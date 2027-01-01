@@ -81,6 +81,7 @@
     claudeBaseUrl:'',
     parallelFetch:'off',
     fetchProTier:'off',
+    fetchCacheTtl:0,
     disabledTools:[],
     extraTools:false,
     toolbox:false,
@@ -221,6 +222,7 @@
     claudeBaseUrl: $('claudeBaseUrl').value,
     parallelFetch: $('parallelFetch').value,
     fetchProTier: $('fetchProTier').value,
+    fetchCacheTtl: $('fetchCacheTtl').value,
     extraTools: $('extraTools').checked,
     toolbox: $('toolbox').checked,
     disabledTools: [...$('tools').querySelectorAll('input:not(:checked)')].map(x => x.value),
@@ -290,6 +292,7 @@
     const render = value => {
       for (const id of ['mode','searchProfile','safeSearch','cacheMinutes','maxResults','searchBudgetMs','engineTimeoutMs','bingMarket','multiMaxEngines','multiMinSources','multiMaxResults','deepseekSnippetMax','deepseekSnippetBudget','deepseekMinScore','searxngUrl','tavilyBaseUrl','perplexityBaseUrl','perplexityModel','deepseekBaseUrl','zhipuSearchEngine','metasoScope','yuanbaoMode','yuanbaoSite','githubPrefix','googleCseId','yandexFolderId','yandexSearchType','openaiModel','openaiBaseUrl','geminiModel','geminiBaseUrl','claudeModel','claudeBaseUrl','parallelFetch','fetchProTier']) $(id).value = value[id] ?? ''
       if (!['off','fast','balanced','deep'].includes($('searchProfile').value)) $('searchProfile').value = 'off'
+      $('fetchCacheTtl').value = value.fetchCacheTtl ?? defaults.fetchCacheTtl
       const list = id => Array.isArray(value[id]) ? value[id] : defaults[id]
       for (const id of ['zhPool','enPool','fallback','blockedDomains','degoogInstances']) $(id).value = list(id).join(', ')
       $('cache').checked = value.cache !== false
@@ -351,6 +354,8 @@
         for (const id of ['mode','searchProfile','safeSearch','bingMarket','searxngUrl','tavilyBaseUrl','perplexityBaseUrl','perplexityModel','deepseekBaseUrl','zhipuSearchEngine','metasoScope','yuanbaoSite','githubPrefix','googleCseId','yandexFolderId','yandexSearchType','openaiModel','openaiBaseUrl','geminiModel','geminiBaseUrl','claudeModel','claudeBaseUrl','parallelFetch','fetchProTier']) next[id] = $(id).value.trim()
         const cacheMinutesValue = $('cacheMinutes').value.trim()
         next.cacheMinutes = cacheMinutesValue === '' ? '' : Number(cacheMinutesValue)
+        next.fetchCacheTtl = Number($('fetchCacheTtl').value)
+        if (!Number.isInteger(next.fetchCacheTtl) || next.fetchCacheTtl < 0 || next.fetchCacheTtl > 5) throw new Error('正文复用时长必须是 0–5 分钟的整数')
         for (const id of ['maxResults','searchBudgetMs','engineTimeoutMs','multiMaxEngines','multiMinSources','multiMaxResults','deepseekSnippetMax','deepseekSnippetBudget','deepseekMinScore']) next[id] = Number($(id).value)
         next.yuanbaoMode = Number($('yuanbaoMode').value)
         for (const id of ['zhPool','enPool','fallback','blockedDomains','degoogInstances']) next[id] = split($(id).value)

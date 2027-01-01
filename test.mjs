@@ -22,7 +22,7 @@ test('Magpie 只声明 settings 面板，不注册独立插件页面', () => {
   assert.match(p.magpie.summary.zh, /31/)
   assert.ok(Buffer.byteLength(p.magpie.summary.zh, 'utf8') <= 300)
   assert.ok(p.magpie.summary.en)
-  assert.equal(p.version, '0.20.1')
+  assert.equal(p.version, '0.21.0')
   assert.equal(p.magpie.panels[0].slot, 'settings')
   assert.equal(p.magpie.panels[0].file, 'page/index.html')
   assert.equal(p.magpie.page, undefined)
@@ -393,6 +393,73 @@ test('research 抓取正文并允许 cache_search 检索证据', async () => {
       const cached=JSON.parse(await tool.cache_search.execute({query:'unique-evidence-phrase'},context()))
       assert.equal(cached.documents[0].url,'https://93.184.216.34/page')
     })
+})
+
+test('正文可从原地址和最终地址复用，过期后重新抓取并供研究及缓存检索使用', async t => {
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  const { tool } = await FreeSearchPlugin({}, { enabled: ['npm'], mode: 'multi', enPool: ['npm'], extraTools: true, fetchCacheTtl: 5 })
+  const target = 'https://93.184.216.34/article'
+  const entry = 'https://93.184.216.34/start'
+  let documentRequests = 0
+  const fetchPage = async (url, ctx = context()) => JSON.parse(await tool.web_fetch.execute({ url }, ctx))
+  await withFetch(async url => {
+    if (String(url).includes('npmjs.org')) return json({ objects: [{ package: { name: 'hello', links: { npm: target } } }] })
+    documentRequests++
+    if (url === entry) return new Response(null, { status: 302, headers: { location: target, 'cache-control': 'max-age=60' } })
+    assert.equal(url, target)
+    return new Response('unique-cache-evidence '.repeat(25), { headers: { 'content-type': 'text/plain' } })
+  }, async () => {
+    const fresh = await fetchPage(entry)
+    assert.equal(fresh.url, target)
+    assert.equal(fresh.cached, undefined)
+    assert.equal((await fetchPage(entry)).cached, true)
+    const cached = await fetchPage(target)
+    assert.equal(cached.cached, true)
+    assert.equal(cached.content, fresh.content)
+    const research = JSON.parse(await tool.research.execute({ question: 'cache evidence', depth: 1 }, context()))
+    assert.equal(research.documents[0].fetchedAt, cached.fetchedAt)
+    assert.equal(documentRequests, 2)
+    const searchable = JSON.parse(await tool.cache_search.execute({ query: 'unique-cache-evidence' }, context()))
+    assert.equal(searchable.documents[0].url, target)
+    const controller = new AbortController()
+    controller.abort()
+    await assert.rejects(fetchPage(target, { abort: controller.signal }), /cancelled/i)
+    now += 60000
+    assert.equal((await fetchPage(target)).cached, undefined)
+    assert.equal(documentRequests, 3)
+  })
+})
+
+test('默认实时抓取，带查询参数和禁止缓存的响应不进入正文缓存', async () => {
+  const defaultPlugin = await FreeSearchPlugin({}, { extraTools: true })
+  const enabledPlugin = await FreeSearchPlugin({}, { extraTools: true, fetchCacheTtl: 5 })
+  assert.equal(internals.cfg({ fetchCacheTtl: 9 }).fetchCacheTtl, 5)
+  assert.equal(internals.cfg({ fetchCacheTtl: 'invalid' }).fetchCacheTtl, 0)
+  let calls = 0
+  await withFetch(async url => {
+    calls++
+    if (String(url).endsWith('/private-redirect')) return new Response(null, { status: 302, headers: { location: '/landing', 'cache-control': 'no-store' } })
+    const headers = { 'content-type': 'text/plain' }
+    if (String(url).endsWith('/private')) headers['cache-control'] = 'private, no-store'
+    return new Response('private-marker '.repeat(30), { headers })
+  }, async () => {
+    const base = 'https://93.184.216.34'
+    for (const path of ['/ordinary', '/ordinary']) {
+      const result = JSON.parse(await defaultPlugin.tool.web_fetch.execute({ url: base + path }, context()))
+      assert.equal(result.cached, undefined)
+    }
+    assert.equal(calls, 2)
+    const searchable = JSON.parse(await defaultPlugin.tool.cache_search.execute({ query: 'private-marker' }, context()))
+    assert.deepEqual(searchable.documents.map(page => page.url), [base + '/ordinary'])
+    for (const path of ['/token?q=value', '/private', '/private-redirect', '/token?q=value', '/private', '/private-redirect']) {
+      const result = JSON.parse(await enabledPlugin.tool.web_fetch.execute({ url: base + path }, context()))
+      assert.equal(result.cached, undefined)
+    }
+    assert.equal(calls, 10)
+    const after = JSON.parse(await enabledPlugin.tool.cache_search.execute({ query: 'private-marker' }, context()))
+    assert.deepEqual(after.documents.map(page => page.url), [base + '/ordinary'])
+  })
 })
 
 test('DDG Lite 支持单引号 class 与 href 在前的网页结构', async () => {

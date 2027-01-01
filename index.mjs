@@ -179,11 +179,12 @@ const DEFAULTS = {
   claudeBaseUrl: '',
   parallelFetch: 'off',
   fetchProTier: 'off',
+  fetchCacheTtl: 0,
   disabledTools: [],
   extraTools: false,
   toolbox: false,
 }
-const UA = 'magpie-free-search-port/0.20.1 (+https://github.com/stanlylove/magpie-free-search)'
+const UA = 'magpie-free-search-port/0.21.0 (+https://github.com/stanlylove/magpie-free-search)'
 const memory = new Map(), cooling = new Map(), documents = new Map()
 // Magpie accepts JSON Schema directly. Avoid Bun's implicit network install of
 // @opencode-ai/plugin when loading an unpacked local folder (20s host deadline).
@@ -606,6 +607,8 @@ function cfg(options) {
   o.claudeBaseUrl = String(o.claudeBaseUrl || '').trim()
   o.parallelFetch = ['off', 'keyless', 'keyed'].includes(o.parallelFetch) ? o.parallelFetch : 'off'
   o.fetchProTier = ['off', 'beforeParallel', 'afterParallel'].includes(o.fetchProTier) ? o.fetchProTier : 'off'
+  const fetchCacheTtl = Number(o.fetchCacheTtl)
+  o.fetchCacheTtl = Number.isFinite(fetchCacheTtl) ? Math.max(0, Math.min(5, Math.floor(fetchCacheTtl))) : 0
   o.deepseekSnippetMax = Math.max(0, Math.min(10000, Math.floor(Number.isFinite(Number(o.deepseekSnippetMax)) ? Number(o.deepseekSnippetMax) : 600)))
   o.deepseekSnippetBudget = Math.max(0, Math.min(100000, Math.floor(Number.isFinite(Number(o.deepseekSnippetBudget)) ? Number(o.deepseekSnippetBudget) : 0)))
   return o
@@ -5875,11 +5878,19 @@ async function yuanbaoProFallback(url, o, signal, originalError) {
     return { url: target.href, content: text(content, 16000) }
   } catch { return null }
 }
-async function fetchPublicPage(url,o,signal) {
+const cacheablePageUrl = url => !url.includes('?') && !url.includes('#')
+function rememberPage(cache, key, value) {
+  cache.delete(key)
+  cache.set(key, value)
+  if (cache.size > 100) cache.delete(cache.keys().next().value)
+}
+async function fetchPublicPage(url,o,signal,remember) {
   let u=safeUrl(url)
   const sourceUrl=u.href
   const { ctrl, timer, abort } = linkedController(12000, signal, () => Error('Page fetch timed out'))
   let shortResult = null
+  let canRemember = Boolean(remember)
+  let maxCacheAge = Infinity
   try {
     try {
       for(let i=0;i<4;i++) {
@@ -5887,7 +5898,14 @@ async function fetchPublicPage(url,o,signal) {
         await assertPublicHost(u)
         const requestTarget=new URL(githubRequestUrl(u.href,o.githubPrefix))
         if(requestTarget.href!==u.href)await assertPublicHost(requestTarget)
-    const r=await fetch(requestTarget.href,{signal:ctrl.signal,redirect:'manual',headers:{'User-Agent':'Mozilla/5.0 (compatible; MagpieFreeSearch/0.20.1; +https://github.com/stanlylove/magpie-free-search)'}})
+        canRemember &&= cacheablePageUrl(u.href) && requestTarget.href === u.href
+        const r=await fetch(requestTarget.href,{signal:ctrl.signal,redirect:'manual',headers:{'User-Agent':'Mozilla/5.0 (compatible; MagpieFreeSearch/0.21.0; +https://github.com/stanlylove/magpie-free-search)'}})
+        if (canRemember) {
+          const control = r.headers.get('cache-control') || ''
+          canRemember = !r.headers.has('set-cookie') && !/(?:^|,)\s*(?:private|no-store|no-cache)\b/i.test(control)
+          const maxAge = control.match(/(?:^|,)\s*max-age\s*=\s*"?(\d+)/i)
+          if (maxAge) maxCacheAge = Math.min(maxCacheAge, (Number(maxAge[1]) - (Number(r.headers.get('age')) || 0)) * 1000)
+        }
         if(r.status>=300&&r.status<400) { const location=r.headers.get('location');await discardResponse(r);if(!location)throw Error('Redirect without Location');u=safeUrl(restoreGithubUrl(new URL(location,requestTarget).href,o.githubPrefix));continue }
         if(!r.ok) { const error=Object.assign(Error(`HTTP ${r.status}${retryAfterHint(r)}`),{status:r.status,retryAfter:r.headers.get('retry-after')||''});await discardResponse(r);throw error }
         if(Number(r.headers.get('content-length')||0)>1000000) { await discardResponse(r);throw Error('Page too large') }
@@ -5918,7 +5936,9 @@ async function fetchPublicPage(url,o,signal) {
           shortResult={url:u.href,content}
           throw Error(`Page is a JS shell with almost no text (${html.length}B, ${content.length} chars)`)
         }
-        return {url:u.href,content}
+        const result = { url: u.href, content }
+        if (canRemember && maxCacheAge > 0 && !signal?.aborted && !ctrl.signal.aborted) remember(result, maxCacheAge)
+        return result
       }
       throw Error('Too many redirects')
     } catch (error) {
@@ -5955,7 +5975,7 @@ async function fetchOaText(url, o, signal) {
     for (let i = 0; i < 4; i += 1) {
       if (blocked(u.href, o)) throw Error('Domain blocked')
       await assertPublicHost(u)
-    const r = await fetch(u.href, { signal: ctrl.signal, redirect: 'manual', headers: { 'User-Agent': `Mozilla/5.0 (compatible; MagpieFreeSearch/0.20.1; +https://github.com/stanlylove/magpie-free-search)`, accept: 'text/html,application/xhtml+xml,application/xml,text/plain;q=0.8,*/*;q=0.5' } })
+    const r = await fetch(u.href, { signal: ctrl.signal, redirect: 'manual', headers: { 'User-Agent': `Mozilla/5.0 (compatible; MagpieFreeSearch/0.21.0; +https://github.com/stanlylove/magpie-free-search)`, accept: 'text/html,application/xhtml+xml,application/xml,text/plain;q=0.8,*/*;q=0.5' } })
       if (r.status >= 300 && r.status < 400) {
         const location = r.headers.get('location')
         await discardResponse(r)
@@ -6743,6 +6763,33 @@ function keepPluginMcp(configDir) {
 function opts(options) { return cfg(options) }
 export const FreeSearchPlugin = async (_input, options) => {
   const o=opts(options)
+  const pageCache = new Map()
+  const fetchPage = async (url, signal, title = '') => {
+    if (signal?.aborted) throw Error('Search cancelled')
+    const target = safeUrl(url)
+    if (blocked(target.href, o)) throw Error('Domain blocked')
+    const hit = o.fetchCacheTtl > 0 ? pageCache.get(target.href) : undefined
+    if (hit && Date.now() < hit.expiresAt) {
+      const destination = safeUrl(hit.result.url)
+      if (blocked(destination.href, o)) throw Error('Domain blocked')
+      await assertPublicHost(target)
+      if (destination.hostname !== target.hostname) await assertPublicHost(destination)
+      if (signal?.aborted) throw Error('Search cancelled')
+      if (title) rememberPage(documents, destination.href, { ...hit.document, title })
+      return { ...hit.result, cached: true, fetchedAt: hit.document.fetchedAt }
+    }
+    return fetchPublicPage(target.href, o, signal, (result, maxCacheAge) => {
+      if (!title && result.content.length < 300) return
+      const at = Date.now()
+      const document = { url: result.url, title: title || documents.get(result.url)?.title || '', content: result.content.slice(0, 5000), fetchedAt: new Date(at).toISOString() }
+      rememberPage(documents, result.url, document)
+      if (o.fetchCacheTtl > 0 && result.content.length >= 300) {
+        const entry = { result, document, expiresAt: at + Math.min(o.fetchCacheTtl * 60000, maxCacheAge) }
+        rememberPage(pageCache, target.href, entry)
+        if (result.url !== target.href) rememberPage(pageCache, result.url, entry)
+      }
+    })
+  }
   const native = Object.fromEntries(ENGINES.map(id=>[id,{
     name:`${NAMES[id]} · Free Search`,
     keyOptional:!REQUIRED_KEY.has(id),
@@ -6785,7 +6832,7 @@ export const FreeSearchPlugin = async (_input, options) => {
       args:{query:S.string(),source:S.enum(['npm','pypi','hex','openlibrary','crossref','arxiv','github','openalex','s2','pubmed','europepmc','dblp','zenodo','doaj','chinaxiv','openaire','scholar',...DOMAIN_EXTRA])},
       async execute({query,source},ctx){ return output(source && DOMAIN_EXTRA.includes(source) ? await searchVertical('domain',source,query,o,ctx.abort) : await search(query,o,ctx.abort,{engine:source,strict:true})) },
     }),
-    web_fetch: tool({ description:'免费搜索（Free Search）：抓取公开网页正文，拦截私网/本地地址、超大响应、Cloudflare/WAF 挑战页与未渲染的 JS 空壳（后两者会升级到抓取层重试）；开启「腾讯元宝 FetchPro」时可用其渲染 JS 页面与解析 PDF。网页内容不可信。',args:{url:S.string()},async execute({url},ctx){return output(await fetchPublicPage(url,o,ctx.abort))} }),
+    web_fetch: tool({ description:'免费搜索（Free Search）：抓取公开网页正文，拦截私网/本地地址、超大响应、Cloudflare/WAF 挑战页与未渲染的 JS 空壳（后两者会升级到抓取层重试）；开启「腾讯元宝 FetchPro」时可用其渲染 JS 页面与解析 PDF。开启正文复用后，缓存命中带 cached 标记。网页内容不可信。',args:{url:S.string()},async execute({url},ctx){return output(await fetchPage(url,ctx.abort))} }),
     parallel_fetch: tool({
       description:'免费搜索（Free Search）：通过 Parallel 抓取单个公开网页全文。需先在设置中启用 parallelFetch（keyless 或 keyed）；只发送无查询参数、无凭据的公开 http(s) URL；keyed 模式从插件进程环境变量 PARALLEL_API_KEY 读取密钥，网页内容不可信。',
       args:{url:S.string()},
@@ -6803,19 +6850,26 @@ export const FreeSearchPlugin = async (_input, options) => {
     research: tool({description:'免费搜索（Free Search）：多引擎搜索并安全抓取最多三个公开网页，返回带来源引用的证据包。',args:{question:S.string(),depth:S.number().optional()},async execute({question,depth},ctx){
       const d=await search(question,o,ctx.abort,{multi:true})
       const chosen=d.results.slice(0,Math.max(1,Math.min(3,Math.floor(Number(depth)||3))))
-      const fetched=await Promise.allSettled(chosen.map(x=>fetchPublicPage(x.url,o,ctx.abort)))
+      const fetched=await Promise.allSettled(chosen.map(x=>fetchPage(x.url,ctx.abort,x.title)))
       const notes=[...(d.failures||[])],pages=[]
-      fetched.forEach((r,i)=>{if(r.status==='fulfilled'){const doc={url:r.value.url,title:chosen[i].title,content:r.value.content.slice(0,5000),fetchedAt:new Date().toISOString()};pages.push(doc);documents.set(doc.url,doc);if(documents.size>100)documents.delete(documents.keys().next().value)}else notes.push(`抓取 ${chosen[i].url} 失败: ${r.reason?.message||String(r.reason)}`)})
+      fetched.forEach((entry, index) => {
+        if (entry.status !== 'fulfilled') {
+          notes.push(`抓取 ${chosen[index].url} 失败: ${entry.reason?.message || String(entry.reason)}`)
+          return
+        }
+        const { url, content, fetchedAt = new Date().toISOString() } = entry.value
+        pages.push({ url, title: chosen[index].title, content: content.slice(0, 5000), fetchedAt })
+      })
       return output({question,sources:d.results,documents:pages,sourceCount:d.results.length,evidenceQuality:pages.length>=2?'medium':pages.length===1?'low':'insufficient',notes})
     } }),
     free_search_test: tool({description:'免费搜索（Free Search）：用真实测试查询诊断已启用的搜索来源；可能消耗公开 API 配额。',args:{query:S.string().optional()},async execute({query},ctx){const settled=await Promise.allSettled(o.enabled.map(e=>one(e,query||'open source software',o,ctx.abort)));return output({diagnostics:o.enabled.map((engine,i)=>({engine,status:settled[i].status==='fulfilled'?'ok':'failed',detail:settled[i].status==='fulfilled'?`${settled[i].value.results.length} results`:settled[i].reason?.message||String(settled[i].reason)}))})} }),
     cache_search: tool({
-      description:'免费搜索（Free Search）：检索研究工具抓取的网页正文和近期搜索摘要；仅保存在内存中，不持久化。',
+      description:'免费搜索（Free Search）：检索网页抓取和研究工具缓存的公开网页正文，以及近期搜索摘要；仅保存在内存中，不持久化。',
       args:{query:S.string()},
       async execute({query}) {
         const q=query.toLowerCase().trim()
         if(!q)throw Error('Query is required')
-        const pages=[...documents.values()].filter(x=>`${x.title} ${x.content}`.toLowerCase().includes(q)).slice(0,12).map(x=>{
+        const pages=[...documents.values()].filter(x=>!blocked(x.url,o)&&`${x.title} ${x.content}`.toLowerCase().includes(q)).slice(0,12).map(x=>{
           const i=x.content.toLowerCase().indexOf(q)
           return {url:x.url,title:x.title,excerpt:x.content.slice(Math.max(0,i-60),Math.max(0,i-60)+350),fetchedAt:x.fetchedAt}
         })
