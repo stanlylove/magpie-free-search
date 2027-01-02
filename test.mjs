@@ -22,7 +22,7 @@ test('Magpie 只声明 settings 面板，不注册独立插件页面', () => {
   assert.match(p.magpie.summary.zh, /31/)
   assert.ok(Buffer.byteLength(p.magpie.summary.zh, 'utf8') <= 300)
   assert.ok(p.magpie.summary.en)
-  assert.equal(p.version, '0.21.0')
+  assert.equal(p.version, '0.22.0')
   assert.equal(p.magpie.panels[0].slot, 'settings')
   assert.equal(p.magpie.panels[0].file, 'page/index.html')
   assert.equal(p.magpie.page, undefined)
@@ -212,6 +212,9 @@ test('并发去重合并两个引擎的来源', async () => {
     const r=JSON.parse(await tool.multi_search.execute({query:'merge test 3'},context()))
     assert.equal(r.results.length,1)
     assert.deepEqual(r.results[0].engines.sort(),['github','npm'])
+    assert.equal(r.results[0].consensus, 'consensus')
+    assert.equal(r.results[0].corroboration, 2)
+    assert.equal(r.results[0].source_tier, 'secondary')
   })
 })
 
@@ -223,6 +226,44 @@ test('并发结果按可注册域名轮转，减少单站点占满首屏', async
       const r=JSON.parse(await tool.multi_search.execute({query:'site diversity test'},context()))
       assert.deepEqual(r.results.map(x=>new URL(x.url).hostname),['www.npmjs.com','github.com','www.npmjs.com'])
     })
+})
+
+test('自定义来源池优先匹配可用规则，兼容独立搜索和未命中的默认路由', async () => {
+  const plugin = await FreeSearchPlugin({}, {
+    enabled: ['npm', 'github'], enPool: ['npm'], extraTools: true, cache: false, engineRotation: true,
+    customPools: [
+      { rule: 'PACKAGE', engines: ['brave', 'wikipedia'] },
+      { rule: 'package, software', engines: ['github', 'npm', 'github'] },
+      { rule: 'package', engines: ['npm'] },
+      { rule: '.*', matchType: 'regex', engines: ['github'] },
+    ],
+  })
+  const requests = []
+  await withFetch(async url => {
+    const host = new URL(url).hostname
+    requests.push(host)
+    if (host === 'registry.npmjs.org') return json(npmData)
+    assert.equal(host, 'api.github.com')
+    return json({ items: [
+      { html_url: 'https://arxiv.org/abs/1234.5678', full_name: 'paper' },
+      { html_url: 'https://arxiv.org.example.com/paper', full_name: 'unrelated' },
+      { html_url: 'https://www.reddit.com/r/example/', full_name: 'discussion' },
+    ] })
+  }, async () => {
+    const auto = JSON.parse(await plugin.tool.web_search.execute({ query: 'PACKAGE' }, context()))
+    assert.equal(auto.engine, 'github')
+    assert.deepEqual(auto.results.map(result => result.source_tier), ['academic', 'secondary', 'forum'])
+    const multi = JSON.parse(await plugin.tool.multi_search.execute({ query: 'package' }, context()))
+    assert.deepEqual(multi.engines, ['github', 'npm'])
+    assert.ok(multi.results.every(result => result.consensus === 'single' && result.corroboration === 1))
+    const defaultPool = JSON.parse(await plugin.tool.multi_search.execute({ query: 'unmatched' }, context()))
+    assert.deepEqual(defaultPool.engines, ['npm'])
+    const explicit = await plugin.search.npm.execute({ query: 'package' }, context())
+    assert.equal(explicit.length, 1)
+    assert.deepEqual(Object.keys(explicit[0]).sort(), ['age', 'text', 'title', 'url'])
+    await plugin.search.free.execute({ query: 'PACKAGE' }, context())
+    assert.deepEqual(requests, ['api.github.com', 'api.github.com', 'registry.npmjs.org', 'registry.npmjs.org', 'registry.npmjs.org', 'api.github.com'])
+  })
 })
 
 test('搜索错误信息会脱敏 API key（通用模式与当前密钥）', async () => {
@@ -417,11 +458,15 @@ test('正文可从原地址和最终地址复用，过期后重新抓取并供�
     const cached = await fetchPage(target)
     assert.equal(cached.cached, true)
     assert.equal(cached.content, fresh.content)
+    assert.match(fresh.citationRef, /^R[A-F0-9]{12}$/)
+    assert.equal(cached.citationRef, fresh.citationRef)
     const research = JSON.parse(await tool.research.execute({ question: 'cache evidence', depth: 1 }, context()))
     assert.equal(research.documents[0].fetchedAt, cached.fetchedAt)
+    assert.equal(research.documents[0].citationRef, fresh.citationRef)
     assert.equal(documentRequests, 2)
     const searchable = JSON.parse(await tool.cache_search.execute({ query: 'unique-cache-evidence' }, context()))
     assert.equal(searchable.documents[0].url, target)
+    assert.equal(searchable.documents[0].citationRef, fresh.citationRef)
     const controller = new AbortController()
     controller.abort()
     await assert.rejects(fetchPage(target, { abort: controller.signal }), /cancelled/i)

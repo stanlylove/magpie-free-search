@@ -42,6 +42,7 @@
     fallbackOn:failureClasses.map(([id])=>id),
     zhPool:['bing','ddg','wikipedia'],
     enPool:['bing','ddg','ddg-lite'],
+    customPools:[],
     safeSearch:'moderate',
     bingMarket:'',
     blockedDomains:[],
@@ -182,6 +183,7 @@
     fallback: $('fallback').value,
     zhPool: $('zhPool').value,
     enPool: $('enPool').value,
+    customPools: $('customPools').value,
     bingMarket: $('bingMarket').value,
     keylessFirst: $('keylessFirst').checked,
     engineRotation: $('engineRotation').checked,
@@ -295,6 +297,9 @@
       $('fetchCacheTtl').value = value.fetchCacheTtl ?? defaults.fetchCacheTtl
       const list = id => Array.isArray(value[id]) ? value[id] : defaults[id]
       for (const id of ['zhPool','enPool','fallback','blockedDomains','degoogInstances']) $(id).value = list(id).join(', ')
+      $('customPools').value = list('customPools')
+        .filter(pool => typeof pool?.rule === 'string' && (!pool.matchType || pool.matchType === 'keyword') && Array.isArray(pool.engines))
+        .map(pool => pool.rule.replace(/\r?\n/g, ', ') + ' => ' + pool.engines.join(', ')).join('\n')
       $('cache').checked = value.cache !== false
       $('extract').value = ['off','simple','cli'].includes(value.extract) ? value.extract : 'off'
       $('extractCommand').value = typeof value.extractCommand === 'string' ? value.extractCommand : ''
@@ -359,6 +364,16 @@
         for (const id of ['maxResults','searchBudgetMs','engineTimeoutMs','multiMaxEngines','multiMinSources','multiMaxResults','deepseekSnippetMax','deepseekSnippetBudget','deepseekMinScore']) next[id] = Number($(id).value)
         next.yuanbaoMode = Number($('yuanbaoMode').value)
         for (const id of ['zhPool','enPool','fallback','blockedDomains','degoogInstances']) next[id] = split($(id).value)
+        const poolRows = $('customPools').value.split(/\r?\n/).map(row => row.trim()).filter(Boolean)
+        if (poolRows.length > 20) throw new Error('最多可设置 20 条自定义来源规则')
+        next.customPools = poolRows.map((row, index) => {
+          const [rule, engineList, extra] = row.split('=>').map(part => part.trim())
+          const engines = [...new Set(split(engineList ?? ''))]
+          if (!rule || rule.length > 2000 || !/[^,，;；\s]/.test(rule) || extra !== undefined || !engines.length || engines.some(id => !ids.includes(id))) {
+            throw new Error('自定义来源规则第 ' + (index + 1) + ' 行须填写「关键词 => 聚合来源 ID」，多个关键词和来源用逗号分隔')
+          }
+          return { matchType: 'keyword', rule, engines }
+        })
         next.cache = $('cache').checked
         const extractValue = $('extract').value
         next.extract = ['off','simple','cli'].includes(extractValue) ? extractValue : 'off'

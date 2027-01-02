@@ -114,6 +114,11 @@
           <small class="hint">逗号分隔；Multi 处理英文查询时使用。</small>
         </div>
         <div class="row">
+          <label class="label" for="customPools">自定义来源池</label>
+          <div class="control"><textarea id="customPools" rows="3" maxlength="8192" placeholder="npm, package =&gt; npm, github" aria-describedby="customPoolsHint"></textarea></div>
+          <small class="hint" id="customPoolsHint">每行一条「关键词 =&gt; 来源 ID」。Auto 与 Multi 按顺序选择首条匹配且有已启用来源的规则。匹配不区分大小写，来源按填写顺序使用。</small>
+        </div>
+        <div class="row">
           <label class="label" for="multiMaxEngines">并发引擎上限</label>
           <div class="control"><input id="multiMaxEngines" type="number" min="0" max="20"></div>
           <small class="hint">0 = 跟随搜索强度（Fast 1 / Balanced 3 / Deep 6 / off 不限制）；显式正数覆盖，这是上限，不会凑数。</small>

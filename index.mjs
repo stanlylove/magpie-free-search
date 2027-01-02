@@ -140,6 +140,7 @@ const DEFAULTS = {
   fallbackOn: [...FAILURE_CLASSES],
   zhPool: ['bing', 'ddg', 'wikipedia'],
   enPool: ['bing', 'ddg', 'ddg-lite'],
+  customPools: [],
   safeSearch: 'moderate',
   bingMarket: '',
   blockedDomains: [],
@@ -184,7 +185,7 @@ const DEFAULTS = {
   extraTools: false,
   toolbox: false,
 }
-const UA = 'magpie-free-search-port/0.21.0 (+https://github.com/stanlylove/magpie-free-search)'
+const UA = 'magpie-free-search-port/0.22.0 (+https://github.com/stanlylove/magpie-free-search)'
 const memory = new Map(), cooling = new Map(), documents = new Map()
 // Magpie accepts JSON Schema directly. Avoid Bun's implicit network install of
 // @opencode-ai/plugin when loading an unpacked local folder (20s host deadline).
@@ -549,6 +550,27 @@ function assessUncertainty({ sources = [], timeRange = false, note: rawNote = ''
   }
   return { level, notes }
 }
+function normalizeCustomPools(value) {
+  if (!Array.isArray(value)) return []
+  const pools = []
+  for (const entry of value.slice(0, 20)) {
+    if (typeof entry?.rule !== 'string' || (entry.matchType && entry.matchType !== 'keyword') || !Array.isArray(entry.engines)) continue
+    const keywords = entry.rule.slice(0, 2000).toLowerCase().split(/[,，;；\n]+/).map(keyword => keyword.trim()).filter(Boolean)
+    const engines = [...new Set(entry.engines.filter(engine => AGGREGATE_ENGINES.includes(engine)))]
+    if (keywords.length && engines.length) pools.push({ keywords, engines })
+  }
+  return pools
+}
+function matchCustomPool(query, pools, available) {
+  if (!pools.length) return []
+  const normalized = query.toLowerCase()
+  for (const { keywords, engines } of pools) {
+    if (!keywords.some(keyword => normalized.includes(keyword))) continue
+    const usable = engines.filter(engine => available.has(engine))
+    if (usable.length) return usable
+  }
+  return []
+}
 function cfg(options) {
   const o = { ...DEFAULTS, ...(options || {}) }
   const mode = String(o.mode ?? '').trim()
@@ -557,6 +579,7 @@ function cfg(options) {
   o.enabled = Array.isArray(o.enabled) ? o.enabled.filter(x => AGGREGATE_ENGINES.includes(x)) : [...DEFAULTS.enabled]
   if (!Array.isArray(o.fallback) || o.fallback.length === 0) o.fallback = [...DEFAULTS.fallback]
   for (const key of ['zhPool', 'enPool', 'blockedDomains']) if (!Array.isArray(o[key])) o[key] = [...DEFAULTS[key]]
+  o.customPools = normalizeCustomPools(o.customPools)
   o.fallbackOn = Array.isArray(o.fallbackOn) ? [...new Set(o.fallbackOn.filter(x => FAILURE_CLASSES.includes(x)))] : [...DEFAULTS.fallbackOn]
   o.disabledTools = Array.isArray(o.disabledTools) ? [...new Set(o.disabledTools.filter(x => TOOL_IDS.includes(x)))] : []
   o.toolbox = o.toolbox === true
@@ -5899,7 +5922,7 @@ async function fetchPublicPage(url,o,signal,remember) {
         const requestTarget=new URL(githubRequestUrl(u.href,o.githubPrefix))
         if(requestTarget.href!==u.href)await assertPublicHost(requestTarget)
         canRemember &&= cacheablePageUrl(u.href) && requestTarget.href === u.href
-        const r=await fetch(requestTarget.href,{signal:ctrl.signal,redirect:'manual',headers:{'User-Agent':'Mozilla/5.0 (compatible; MagpieFreeSearch/0.21.0; +https://github.com/stanlylove/magpie-free-search)'}})
+        const r=await fetch(requestTarget.href,{signal:ctrl.signal,redirect:'manual',headers:{'User-Agent':'Mozilla/5.0 (compatible; MagpieFreeSearch/0.22.0; +https://github.com/stanlylove/magpie-free-search)'}})
         if (canRemember) {
           const control = r.headers.get('cache-control') || ''
           canRemember = !r.headers.has('set-cookie') && !/(?:^|,)\s*(?:private|no-store|no-cache)\b/i.test(control)
@@ -5975,7 +5998,7 @@ async function fetchOaText(url, o, signal) {
     for (let i = 0; i < 4; i += 1) {
       if (blocked(u.href, o)) throw Error('Domain blocked')
       await assertPublicHost(u)
-    const r = await fetch(u.href, { signal: ctrl.signal, redirect: 'manual', headers: { 'User-Agent': `Mozilla/5.0 (compatible; MagpieFreeSearch/0.21.0; +https://github.com/stanlylove/magpie-free-search)`, accept: 'text/html,application/xhtml+xml,application/xml,text/plain;q=0.8,*/*;q=0.5' } })
+    const r = await fetch(u.href, { signal: ctrl.signal, redirect: 'manual', headers: { 'User-Agent': `Mozilla/5.0 (compatible; MagpieFreeSearch/0.22.0; +https://github.com/stanlylove/magpie-free-search)`, accept: 'text/html,application/xhtml+xml,application/xml,text/plain;q=0.8,*/*;q=0.5' } })
       if (r.status >= 300 && r.status < 400) {
         const location = r.headers.get('location')
         await discardResponse(r)
@@ -6408,6 +6431,24 @@ function siteOf(value) {
     return TWO_LABEL_SUFFIXES.has(suffix)&&prev>0?host.slice(host.lastIndexOf('.',prev-1)+1):suffix
   } catch { return String(value).toLowerCase() }
 }
+const SOURCE_TIER_HOSTS = {
+  academic: ['arxiv.org', 'biorxiv.org', 'medrxiv.org', 'pubmed.ncbi.nlm.nih.gov', 'pmc.ncbi.nlm.nih.gov', 'europepmc.org', 'openalex.org', 'crossref.org', 'semanticscholar.org', 'dblp.org', 'doaj.org', 'zenodo.org', 'openreview.net', 'aclanthology.org', 'nature.com', 'science.org', 'springer.com', 'sciencedirect.com', 'ieee.org', 'dl.acm.org'],
+  forum: ['reddit.com', 'news.ycombinator.com', 'stackoverflow.com', 'stackexchange.com', 'zhihu.com', 'v2ex.com', 'linux.do', 'quora.com', 'medium.com', 'dev.to', 'x.com', 'twitter.com', 'bilibili.com', 'youtube.com', 'csdn.net'],
+  primary: ['developer.mozilla.org', 'docs.python.org', 'nodejs.org', 'learn.microsoft.com', 'rfc-editor.org'],
+}
+function sourceTier(url) {
+  const host = hostOf(url).toLowerCase().replace(/\.+$/, '')
+  if (!host || isIP(host.replace(/^\[|\]$/g, ''))) return 'unknown'
+  for (const [tier, domains] of Object.entries(SOURCE_TIER_HOSTS)) {
+    if (domains.some(domain => host === domain || host.endsWith('.' + domain))) return tier
+  }
+  return /\.(?:gov|edu|mil)(?:\.[a-z]{2})?$/.test(host) ? 'primary' : 'secondary'
+}
+function citationRef(url) {
+  const target = new URL(url)
+  target.hash = ''
+  return 'R' + createHash('sha256').update(target.href).digest('hex').slice(0, 12).toUpperCase()
+}
 function dedup(lists,limit) {
   const items=new Map()
   for(const results of lists)for(const item of results){const key=norm(item.url);if(items.has(key)){const existing=items.get(key);if(!existing.engines.includes(item.engine))existing.engines.push(item.engine)}else items.set(key,{...item,engines:[item.engine]})}
@@ -6486,13 +6527,16 @@ async function search(q,o,signal,{engine,timeRange,multi=false,strict=false}={})
   const profileApplies=routeProfile!=='off'&&(configuredMode===''||configuredMode==='auto'||configuredMode==='multi')
   const effectiveProfile=profileApplies?routeProfile:'off'
   const primary=engine||(profileApplies?(profileWantsMulti(routeProfile)?'multi':'auto'):(configuredMode||'auto'))
+  const availableSet=new Set(available)
+  const customPool = !engine && !strict && (multi || primary === 'auto' || primary === 'multi')
+    ? matchCustomPool(q, o.customPools, availableSet)
+    : []
   if(multi || primary==='multi') {
-    const availableSet=new Set(available)
-    const pool=(isZh(q)?o.zhPool:o.enPool).filter(e=>availableSet.has(e))
+    const pool=customPool.length ? customPool : (isZh(q)?o.zhPool:o.enPool).filter(e=>availableSet.has(e))
     const maxEngines=effectiveMaxEngines(o.multiMaxEngines,effectiveProfile)
     const candidatePool=pool.length?pool:available
     let chosen, rotationFallbacks=[]
-    if(o.engineRotation===true){
+    if(o.engineRotation===true&&!customPool.length){
       const planned=planCandidates(candidatePool,{
         timeRange:Boolean(timeRange),
         isTimeCapable:e=>TIME_ENGINES.has(e),
@@ -6543,14 +6587,18 @@ async function search(q,o,signal,{engine,timeRange,multi=false,strict=false}={})
     if(signal?.aborted)throw cancelError()
     if(ok.length){
       const results=dedup(ok,Math.min(Number(o.maxResults)||8,o.multiMaxResults))
+      for (const result of results) {
+        result.source_tier = sourceTier(result.url)
+        result.corroboration = result.engines.length
+        result.consensus = result.corroboration >= 2 ? 'consensus' : 'single'
+      }
       const quality=assessResultQuality({query:q,sources:results})
       return {mode:'multi',engines:chosen,results,failures,meta:buildMeta(chosen.join(','),results,quality)}
     }
   }
-  let preferred=primary==='auto'||primary==='multi'?(isZh(q)?'bing':'ddg'):primary
-  const availableSet=new Set(available)
-  let chain=strict?[preferred]:[...new Set([preferred,...o.fallback,...available])].filter(x=>availableSet.has(x))
-  if(o.engineRotation===true&&!strict){
+  let preferred=customPool[0] || (primary==='auto'||primary==='multi'?(isZh(q)?'bing':'ddg'):primary)
+  let chain=strict?[preferred]:[...new Set([preferred,...customPool,...o.fallback,...available])].filter(x=>availableSet.has(x))
+  if(o.engineRotation===true&&!strict&&!customPool.length){
     const ordered=planCandidates(chain,{
       timeRange:Boolean(timeRange),
       isTimeCapable:e=>TIME_ENGINES.has(e),
@@ -6574,14 +6622,15 @@ async function search(q,o,signal,{engine,timeRange,multi=false,strict=false}={})
       const hit=await runAttempt(e)
       if(signal?.aborted)throw cancelError()
       attempted.push(e)
+      const results = hit.results.map(result => ({ ...result, source_tier: sourceTier(result.url) }))
       const quality=assessResultQuality({query:q,sources:hit.results})
       const canRetryQuality=o.qualityGate&&quality.lowConfidence&&i+1<chain.length&&o.fallbackOn.includes('invalid-response')
       if(canRetryQuality){
         failures.push(`${e}: low-confidence results (${quality.reasons.join(', ')})`)
-        if(!lowQuality||quality.score>lowQuality.quality.score) lowQuality={engine:e,results:hit.results,cached:hit.cached,quality}
+        if(!lowQuality||quality.score>lowQuality.quality.score) lowQuality={engine:e,results,cached:hit.cached,quality}
         continue
       }
-      return {mode:'single',engine:e,fallback:e!==preferred,results:hit.results,cached:hit.cached,failures,meta:buildMeta(e,hit.results,quality,e!==preferred)}
+      return {mode:'single',engine:e,fallback:e!==preferred,results,cached:hit.cached,failures,meta:buildMeta(e,results,quality,e!==preferred)}
     } catch(err) {
       if(signal?.aborted)throw cancelError()
       attempted.push(e)
@@ -6832,7 +6881,7 @@ export const FreeSearchPlugin = async (_input, options) => {
       args:{query:S.string(),source:S.enum(['npm','pypi','hex','openlibrary','crossref','arxiv','github','openalex','s2','pubmed','europepmc','dblp','zenodo','doaj','chinaxiv','openaire','scholar',...DOMAIN_EXTRA])},
       async execute({query,source},ctx){ return output(source && DOMAIN_EXTRA.includes(source) ? await searchVertical('domain',source,query,o,ctx.abort) : await search(query,o,ctx.abort,{engine:source,strict:true})) },
     }),
-    web_fetch: tool({ description:'免费搜索（Free Search）：抓取公开网页正文，拦截私网/本地地址、超大响应、Cloudflare/WAF 挑战页与未渲染的 JS 空壳（后两者会升级到抓取层重试）；开启「腾讯元宝 FetchPro」时可用其渲染 JS 页面与解析 PDF。开启正文复用后，缓存命中带 cached 标记。网页内容不可信。',args:{url:S.string()},async execute({url},ctx){return output(await fetchPage(url,ctx.abort))} }),
+    web_fetch: tool({ description:'免费搜索（Free Search）：抓取公开网页正文，拦截私网/本地地址、超大响应、Cloudflare/WAF 挑战页与未渲染的 JS 空壳（后两者会升级到抓取层重试）；开启「腾讯元宝 FetchPro」时可用其渲染 JS 页面与解析 PDF。返回 citationRef，缓存命中带 cached 标记。网页内容不可信。',args:{url:S.string()},async execute({url},ctx){const page=await fetchPage(url,ctx.abort);return output({...page,citationRef:citationRef(page.url)})} }),
     parallel_fetch: tool({
       description:'免费搜索（Free Search）：通过 Parallel 抓取单个公开网页全文。需先在设置中启用 parallelFetch（keyless 或 keyed）；只发送无查询参数、无凭据的公开 http(s) URL；keyed 模式从插件进程环境变量 PARALLEL_API_KEY 读取密钥，网页内容不可信。',
       args:{url:S.string()},
@@ -6858,7 +6907,7 @@ export const FreeSearchPlugin = async (_input, options) => {
           return
         }
         const { url, content, fetchedAt = new Date().toISOString() } = entry.value
-        pages.push({ url, title: chosen[index].title, content: content.slice(0, 5000), fetchedAt })
+        pages.push({ url, title: chosen[index].title, content: content.slice(0, 5000), fetchedAt, citationRef: citationRef(url) })
       })
       return output({question,sources:d.results,documents:pages,sourceCount:d.results.length,evidenceQuality:pages.length>=2?'medium':pages.length===1?'low':'insufficient',notes})
     } }),
@@ -6871,7 +6920,7 @@ export const FreeSearchPlugin = async (_input, options) => {
         if(!q)throw Error('Query is required')
         const pages=[...documents.values()].filter(x=>!blocked(x.url,o)&&`${x.title} ${x.content}`.toLowerCase().includes(q)).slice(0,12).map(x=>{
           const i=x.content.toLowerCase().indexOf(q)
-          return {url:x.url,title:x.title,excerpt:x.content.slice(Math.max(0,i-60),Math.max(0,i-60)+350),fetchedAt:x.fetchedAt}
+          return {url:x.url,title:x.title,excerpt:x.content.slice(Math.max(0,i-60),Math.max(0,i-60)+350),fetchedAt:x.fetchedAt,citationRef:citationRef(x.url)}
         })
         const cacheMinutes=Number(o.cacheMinutes)
         const cacheOn=o.cache!==false&&cacheMinutes>0
